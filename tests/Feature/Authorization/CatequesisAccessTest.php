@@ -30,7 +30,7 @@ class CatequesisAccessTest extends CatequesisTestCase
         $context = $this->context();
         $ids = $this->records($context);
         foreach (['canViewAsignacion' => 'assignment', 'canViewInscripcion' => 'inscription',
-            'canViewAlumno' => 'student', 'canViewEvaluacion' => 'evaluation', 'canManageEvaluacion' => 'evaluation'] as $method => $key) {
+                     'canViewAlumno' => 'student', 'canViewEvaluacion' => 'evaluation', 'canManageEvaluacion' => 'evaluation'] as $method => $key) {
             $this->assertTrue($this->access()->$method($context, $ids[$key])->isAllowed());
         }
         $this->assertTrue($this->access()->can($context, C::ViewAttendanceList)->isAllowed());
@@ -42,7 +42,7 @@ class CatequesisAccessTest extends CatequesisTestCase
         $context = $this->context();
         $ids = $this->records($this->context());
         foreach (['canViewAsignacion' => 'assignment', 'canViewInscripcion' => 'inscription',
-            'canViewAlumno' => 'student', 'canViewEvaluacion' => 'evaluation', 'canManageEvaluacion' => 'evaluation'] as $method => $key) {
+                     'canViewAlumno' => 'student', 'canViewEvaluacion' => 'evaluation', 'canManageEvaluacion' => 'evaluation'] as $method => $key) {
             $this->assertSame('OUTSIDE_SCOPE', $this->access()->$method($context, $ids[$key])->code);
             $this->assertSame('OUTSIDE_SCOPE', $this->access()->$method($context, 99999)->code);
         }
@@ -95,18 +95,18 @@ class CatequesisAccessTest extends CatequesisTestCase
         }
     }
 
-    public function test_coordinator_scope_intersects_assignment_and_student_community(): void
+    public function test_coordinator_scope_follows_academic_assignment_not_student_residence(): void
     {
         $context = $this->context(R::CoordinadorComunidades);
         $own = $this->records($this->context());
         $other = $this->records($this->context(), community: 2);
         foreach (['canViewAsignacion' => 'assignment', 'canViewInscripcion' => 'inscription',
-            'canViewAlumno' => 'student', 'canViewEvaluacion' => 'evaluation', 'canViewBoleta' => 'inscription'] as $method => $key) {
+                     'canViewAlumno' => 'student', 'canViewEvaluacion' => 'evaluation', 'canViewBoleta' => 'inscription'] as $method => $key) {
             $this->assertTrue($this->access()->$method($context, $own[$key])->isAllowed());
             $this->assertSame('OUTSIDE_SCOPE', $this->access()->$method($context, $other[$key])->code);
         }
         DB::table('alumnos')->where('id', $own['student'])->update(['comunidad_id' => 2]);
-        $this->assertFalse($this->access()->canViewEvaluacion($context, $own['evaluation'])->isAllowed());
+        $this->assertTrue($this->access()->canViewEvaluacion($context, $own['evaluation'])->isAllowed());
     }
 
     public function test_coordinator_without_community_is_denied(): void
@@ -295,7 +295,7 @@ class CatequesisAccessTest extends CatequesisTestCase
         $ids = $this->records($context);
         $assignment = app(AccessibleAsignaciones::class)->for($context)->sole();
         foreach (['id' => $ids['assignment'], 'catequista_id' => $context->userId,
-            'comunidad_id' => 1, 'grupo_id' => $ids['group'], 'nivel_id' => 1, 'periodo_id' => 1] as $field => $value) {
+                     'comunidad_id' => 1, 'grupo_id' => $ids['group'], 'nivel_id' => 1, 'periodo_id' => 1] as $field => $value) {
             $this->assertEquals($value, $assignment->$field);
         }
     }
@@ -304,6 +304,88 @@ class CatequesisAccessTest extends CatequesisTestCase
     {
         $this->expectException(AuthorizationException::class);
         app(AccessContextResolver::class)->resolve(Request::create('/'));
+    }
+
+    public function test_explicit_assignment_prevents_cross_assignment_access(): void
+    {
+        $context = $this->context();
+        $own = $this->records($context);
+
+        $otraAsignacion = DB::table('asigna_grupo')->insertGetId([
+            'catequista_id' => $context->userId,
+            'comunidad_id' => 1,
+            'grupo_id' => $own['group'],
+            'nivel_id' => 1,
+            'periodo_id' => 1,
+        ]);
+
+        DB::table('inscripciones')->where('id', $own['inscription'])
+            ->update(['asigna_grupo_id' => $own['assignment']]);
+
+        $access = $this->access();
+        $this->assertTrue($access->canViewInscripcion($context, $own['inscription'])->isAllowed());
+        $this->assertTrue($access->canUseInscripcionAsignacion($context, $own['inscription'], $own['assignment'])->isAllowed());
+        $this->assertFalse($access->canUseInscripcionAsignacion($context, $own['inscription'], $otraAsignacion)->isAllowed());
+    }
+
+    public function test_assignment_scope_uses_explicit_link_and_global_inference(): void
+    {
+        $teacher = $this->context();
+        $own = $this->records($teacher);
+        $query = app(AccessibleInscripciones::class);
+        $this->assertTrue($query->forAssignment($teacher, $own['assignment'])->whereKey($own['inscription'])->exists());
+        $otherTeacher = $this->context();
+        $other = DB::table('asigna_grupo')->insertGetId([
+            'catequista_id' => $otherTeacher->userId, 'comunidad_id' => 2,
+            'grupo_id' => $own['group'], 'nivel_id' => 2, 'periodo_id' => 1,
+        ]);
+        $this->assertTrue($this->access()->canUseAsignacion($teacher, $own['assignment'])->isAllowed());
+        $this->assertFalse($query->forAssignment($teacher, $own['assignment'])->exists());
+        $this->assertSame('ambiguous', $this->access()->canViewInscripcion($teacher, $own['inscription'])->state);
+
+        DB::table('inscripciones')->where('id', $own['inscription'])->update(['asigna_grupo_id' => $own['assignment']]);
+        DB::table('alumnos')->where('id', $own['student'])->update(['comunidad_id' => 2]);
+        foreach ([$teacher, $this->context(R::CoordinadorComunidades), $this->context(R::Secretaria), $this->context(R::CoordinadorGeneral), $this->context(R::Parroco)] as $context) {
+            $this->assertTrue($query->forAssignment($context, $own['assignment'])->whereKey($own['inscription'])->exists());
+            $this->assertFalse($query->forAssignment($context, $other)->whereKey($own['inscription'])->exists());
+        }
+        $this->assertFalse($query->for($otherTeacher)->whereKey($own['inscription'])->exists());
+        $this->assertTrue($this->access()->canCaptureEvaluacion($teacher, $own['inscription'], 1, 1, $own['assignment'])->isAllowed());
+        $this->assertFalse($this->access()->canCaptureEvaluacion($teacher, $own['inscription'], 2, 1, $own['assignment'])->isAllowed());
+        DB::table('evaluaciones')->where('id', $own['evaluation'])->update(['unidad_id' => 2]);
+        $this->assertFalse($this->access()->canViewEvaluacion($teacher, $own['evaluation'])->isAllowed());
+        $this->assertFalse($this->access()->canManageEvaluacion($teacher, $own['evaluation'])->isAllowed());
+    }
+
+    public static function invalidAssignmentLinks(): array
+    {
+        return array_map(fn ($case) => [$case], ['missing', 'group', 'period', 'deleted', 'community_deleted', 'level_deleted', 'teacher_missing']);
+    }
+
+    #[DataProvider('invalidAssignmentLinks')]
+    public function test_invalid_explicit_link_never_falls_back_to_group(string $case): void
+    {
+        $context = $this->context();
+        $ids = $this->records($context);
+        $row = (array) DB::table('asigna_grupo')->where('id', $ids['assignment'])->first();
+        unset($row['id']);
+        $linked = DB::table('asigna_grupo')->insertGetId($row);
+        DB::table('inscripciones')->where('id', $ids['inscription'])->update(['asigna_grupo_id' => $linked]);
+        match ($case) {
+            'missing' => DB::table('asigna_grupo')->where('id', $linked)->delete(),
+            'group' => DB::table('asigna_grupo')->where('id', $linked)->update(['grupo_id' => 999]),
+            'period' => DB::table('asigna_grupo')->where('id', $linked)->update(['periodo_id' => 2]),
+            'deleted' => DB::table('asigna_grupo')->where('id', $linked)->update(['deleted_at' => now()]),
+            'community_deleted' => DB::table('comunidades')->where('id', 1)->update(['deleted_at' => now()]),
+            'level_deleted' => DB::table('niveles')->where('id', 1)->update(['deleted_at' => now()]),
+            'teacher_missing' => DB::table('asigna_grupo')->where('id', $linked)->update(['catequista_id' => 999]),
+        };
+        $query = app(AccessibleInscripciones::class);
+        $this->assertFalse($query->for($context)->whereKey($ids['inscription'])->exists());
+        $this->assertFalse($query->forAssignment($context, $ids['assignment'])->exists());
+        $this->assertFalse($query->forAssignment($context, $linked)->exists());
+        $this->assertFalse($this->access()->canViewEvaluacion($context, $ids['evaluation'])->isAllowed());
+        $this->assertFalse($this->access()->canCaptureEvaluacion($context, $ids['inscription'], 1, 1)->isAllowed());
     }
 
     public function test_null_inscription_period_never_inherits_working_period(): void

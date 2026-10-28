@@ -35,6 +35,8 @@ final class AccessibleEvaluaciones
             ->select('inscripciones.id')
             ->whereIn('inscripciones.grupo_id', AccessibleAsignaciones::valid()->select('asigna_grupo.grupo_id')
                 ->whereColumn('asigna_grupo.periodo_id', 'inscripciones.periodo_id')
+                ->where(fn (Builder $q) => $q->whereColumn('asigna_grupo.id', 'inscripciones.asigna_grupo_id')
+                    ->orWhereNull('inscripciones.asigna_grupo_id'))
                 ->whereIn('asigna_grupo.nivel_id', \App\Models\Secretaria\Unidad::query()->select('unidades.nivel_id')
                     ->whereColumn('unidades.id', 'evaluaciones.unidad_id')));
 

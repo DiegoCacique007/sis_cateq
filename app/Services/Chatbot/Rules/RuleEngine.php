@@ -85,7 +85,7 @@ final class RuleEngine
             return $this->rejected($facts, $ambiguity, $rules, $capability);
         }
         if ($facts->intent === I::ViewBoleta) {
-            $decision = $this->access->canUseInscripcionAsignacion($context, $facts->inscriptionId, $facts->assignmentId);
+            $decision = $this->access->canViewBoleta($context, $facts->inscriptionId, $facts->assignmentId);
             if (! $decision->isAllowed()) {
                 return $this->rejected($facts, $decision, $rules, $capability);
             }

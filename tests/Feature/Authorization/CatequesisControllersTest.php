@@ -22,6 +22,95 @@ class CatequesisControllersTest extends CatequesisWebTestCase
         return ['asignacion_id' => $ids['assignment'], 'unidad_id' => 1, 'calificaciones' => [$ids['inscription'] => [1 => $grade]]];
     }
 
+    public function test_same_group_assignments_are_isolated_for_read_and_all_write_actions(): void
+    {
+        $context = $this->context();
+        $first = $this->records($context);
+        $second = $this->records($context);
+        DB::table('asigna_grupo')->where('id', $second['assignment'])->update(['grupo_id' => $first['group']]);
+        foreach ([$first, $second] as $ids) {
+            DB::table('inscripciones')->where('id', $ids['inscription'])->update([
+                'grupo_id' => $first['group'], 'asigna_grupo_id' => $ids['assignment'],
+            ]);
+        }
+        $this->login($context);
+        $this->get('/catequista/mi-grupo?asignacion_id='.$first['assignment'])->assertOk()
+            ->assertViewHas('alumnos', fn ($a) => $a->pluck('id')->all() === [$first['student']]);
+        $this->get('/catequista/evaluaciones?asignacion_id='.$first['assignment'].'&unidad_id=1')->assertOk()
+            ->assertViewHas('alumnos', fn ($a) => $a->pluck('inscripcion_id')->all() === [$first['inscription']]);
+        $this->post('/catequista/evaluaciones/guardar', $this->payload($first, 6))->assertRedirect();
+        foreach ([8, null] as $grade) {
+            $payload = $this->payload($first, 9);
+            $payload['calificaciones'][$second['inscription']] = [1 => $grade];
+            $this->post('/catequista/evaluaciones/guardar', $payload)->assertNotFound();
+            $this->assertDatabaseHas('evaluaciones', ['id' => $first['evaluation'], 'calificacion' => 6]);
+            $this->assertDatabaseHas('evaluaciones', ['id' => $second['evaluation'], 'calificacion' => 5, 'deleted_at' => null]);
+        }
+        DB::table('evaluaciones')->where('id', $second['evaluation'])->update(['deleted_at' => now()]);
+        $this->post('/catequista/evaluaciones/guardar', [
+            'asignacion_id' => $first['assignment'], 'unidad_id' => 1,
+            'calificaciones' => [$second['inscription'] => [1 => 8]],
+        ])->assertNotFound();
+        $this->assertNotNull(DB::table('evaluaciones')->where('id', $second['evaluation'])->value('deleted_at'));
+    }
+
+    public static function academicSupervisors(): array
+    {
+        return [[R::CoordinadorComunidades, 'coordinador-comunidades'], [R::CoordinadorGeneral, 'coordinador-general'], [R::Parroco, 'parroco']];
+    }
+
+    #[DataProvider('academicSupervisors')]
+    public function test_supervisor_http_selection_isolates_same_group_assignments(R $role, string $prefix): void
+    {
+        $teacher = $this->context();
+        $first = $this->records($teacher);
+        $second = $this->records($teacher);
+        DB::table('asigna_grupo')->where('id', $second['assignment'])->update(['grupo_id' => $first['group']]);
+        foreach ([$first, $second] as $ids) {
+            DB::table('inscripciones')->where('id', $ids['inscription'])->update(['grupo_id' => $first['group'], 'asigna_grupo_id' => $ids['assignment']]);
+            DB::table('alumnos')->where('id', $ids['student'])->update(['comunidad_id' => 2]);
+        }
+        $this->login($this->context($role));
+        foreach ([$first, $second] as $ids) {
+            $this->get('/'.$prefix.'/evaluaciones?'.http_build_query([
+                'sacramento' => 'primera_comunion', 'nivel_id' => 1, 'asignacion_id' => $ids['assignment'], 'unidad_id' => 1,
+            ]))->assertOk()->assertViewHas('alumnos', fn ($a) => $a->pluck('id')->values()->all() === [$ids['inscription']]);
+        }
+    }
+
+    public function test_secretary_capture_and_deletion_validate_academic_level_period_and_rubric(): void
+    {
+        $ids = $this->records($this->context());
+        $this->login($this->context(R::Secretaria));
+        $payload = ['grupo_id' => $ids['group'], 'unidad_id' => 1, 'calificaciones' => [$ids['inscription'] => [1 => 7]]];
+        $this->post('/secretaria/evaluaciones/guardar-masivo', $payload)->assertRedirect();
+        $this->assertDatabaseHas('evaluaciones', ['id' => $ids['evaluation'], 'calificacion' => 7]);
+        $this->post('/secretaria/evaluaciones/guardar-masivo', [...$payload, 'unidad_id' => 2])->assertNotFound();
+        $this->post('/secretaria/evaluaciones/guardar-masivo', [...$payload, 'calificaciones' => [$ids['inscription'] => [999 => 7]]])->assertNotFound();
+        DB::table('evaluaciones')->where('id', $ids['evaluation'])->update(['periodo_id' => 2]);
+        $this->delete('/secretaria/evaluaciones/'.$ids['evaluation'])->assertNotFound();
+        $this->assertDatabaseHas('evaluaciones', ['id' => $ids['evaluation'], 'calificacion' => 7, 'deleted_at' => null]);
+    }
+
+    public function test_secretary_batch_rolls_back_and_only_restores_authorized_evaluations(): void
+    {
+        $teacher = $this->context();
+        $ids = $this->records($teacher);
+        $other = $this->records($teacher, period: 2);
+        $this->login($this->context(R::Secretaria));
+        $payload = ['grupo_id' => $ids['group'], 'unidad_id' => 1, 'calificaciones' => [
+            $ids['inscription'] => [1 => 9], $other['inscription'] => [1 => null],
+        ]];
+        $this->post('/secretaria/evaluaciones/guardar-masivo', $payload)->assertNotFound();
+        $this->assertDatabaseHas('evaluaciones', ['id' => $ids['evaluation'], 'calificacion' => 5]);
+        $this->assertDatabaseHas('evaluaciones', ['id' => $other['evaluation'], 'calificacion' => 5, 'deleted_at' => null]);
+        DB::table('evaluaciones')->whereIn('id', [$ids['evaluation'], $other['evaluation']])->update(['deleted_at' => now()]);
+        $payload['calificaciones'] = [$ids['inscription'] => [1 => 8]];
+        $this->post('/secretaria/evaluaciones/guardar-masivo', $payload)->assertRedirect();
+        $this->assertDatabaseHas('evaluaciones', ['id' => $ids['evaluation'], 'calificacion' => 8, 'deleted_at' => null]);
+        $this->assertNotNull(DB::table('evaluaciones')->where('id', $other['evaluation'])->value('deleted_at'));
+    }
+
     public function test_own_group_and_pdf_preserve_authorized_students(): void
     {
         $context = $this->context();
@@ -206,8 +295,10 @@ class CatequesisControllersTest extends CatequesisWebTestCase
         DB::table('asigna_grupo')->insert(['catequista_id' => $context->userId, 'grupo_id' => $ids['group'], 'nivel_id' => 2, 'periodo_id' => 1, 'comunidad_id' => 1]);
         $this->login($context);
         foreach (['/catequista/mi-grupo', '/catequista/mi-grupo/exportar-asistencia-pdf', '/catequista/evaluaciones'] as $path) {
-            $this->get($path.'?asignacion_id='.$ids['assignment'])->assertStatus(409);
+            $this->get($path.'?asignacion_id='.$ids['assignment'])->assertOk();
         }
+        $this->get('/catequista/mi-grupo?asignacion_id='.$ids['assignment'])
+            ->assertViewHas('alumnos', fn ($alumnos) => $alumnos->isEmpty());
         $this->post('/catequista/evaluaciones/guardar', $this->payload($ids))->assertStatus(409);
         $this->login($this->context(R::Secretaria));
         $this->get('/secretaria/boletas/generar/'.$ids['inscription'].'?asignacion_id='.$ids['assignment'])->assertOk()

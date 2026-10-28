@@ -62,8 +62,7 @@ class EvaluacionController extends Controller
                 $rubros = DB::table('rubros')->whereNull('deleted_at')->select('id', 'valor')->get();
                 $totalRubros = (float) $rubros->sum('valor');
 
-                $alumnosBase = app(AccessibleInscripciones::class)->for($context)
-                    ->where('inscripciones.grupo_id', $asignacion->grupo_id)
+                $alumnosBase = app(AccessibleInscripciones::class)->forAssignment($context, (int) $asignacion->asignacion_id)
                     ->with('alumno')->get()->map(fn ($i) => (object) [
                         'inscripcion_id' => $i->id, 'alumno_id' => $i->alumno_id,
                         'alumno_nombre' => $i->alumno->nombre_completo,
@@ -100,8 +99,7 @@ class EvaluacionController extends Controller
                 $totalRubros = (float) $rubros->sum('valor');
 
                 if ($unidadSeleccionada) {
-                    $alumnosBase = app(AccessibleInscripciones::class)->for($context)
-                        ->where('inscripciones.grupo_id', $asignacion->grupo_id)
+                    $alumnosBase = app(AccessibleInscripciones::class)->forAssignment($context, (int) $asignacion->asignacion_id)
                         ->with('alumno')->get()->map(fn ($i) => (object) [
                             'inscripcion_id' => $i->id, 'alumno_id' => $i->alumno_id,
                             'alumno_nombre' => $i->alumno->nombre_completo,
@@ -196,11 +194,11 @@ class EvaluacionController extends Controller
             foreach ($validated['calificaciones'] as $inscripcionId => $items) {
                 abort_unless(ctype_digit((string) $inscripcionId) && (int) $inscripcionId > 0, 404);
                 $http->enforce($access->canViewInscripcion($context, (int) $inscripcionId));
-                app(AccessibleInscripciones::class)->for($context)->where('grupo_id', $assignment->grupo_id)
+                app(AccessibleInscripciones::class)->forAssignment($context, (int) $assignment->id)
                     ->lockForUpdate()->findOrFail($inscripcionId);
                 foreach ($items as $rubroId => $calificacion) {
                     abort_unless(ctype_digit((string) $rubroId) && (int) $rubroId > 0, 404);
-                    $http->enforce($access->canCaptureEvaluacion($context, (int) $inscripcionId, (int) $validated['unidad_id'], (int) $rubroId));
+                    $http->enforce($access->canCaptureEvaluacion($context, (int) $inscripcionId, (int) $validated['unidad_id'], (int) $rubroId, (int) $assignment->id));
                     $rubro = $rubros->get($rubroId);
                     if ($calificacion !== null && (float) $calificacion > (float) $rubro->valor) {
                         throw ValidationException::withMessages(['calificaciones' => 'La calificación no puede superar el valor máximo del rubro.']);

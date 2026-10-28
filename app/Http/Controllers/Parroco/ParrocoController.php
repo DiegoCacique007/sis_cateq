@@ -136,8 +136,7 @@ class ParrocoController extends Controller
             $grupoId = $asignacionSel ? $asignacionSel->grupo_id : null;
 
             if ($grupoId) {
-                $inscripciones = app(AccessibleInscripciones::class)->for($context)->with(['alumno', 'grupo'])
-                    ->where('grupo_id', $grupoId)
+                $inscripciones = app(AccessibleInscripciones::class)->forAssignment($context, (int) $asignacionId)->with(['alumno', 'grupo'])
                     ->whereNull('deleted_at')
                     ->get();
 

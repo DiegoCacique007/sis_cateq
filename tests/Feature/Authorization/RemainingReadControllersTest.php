@@ -103,13 +103,14 @@ class RemainingReadControllersTest extends CatequesisWebTestCase
     }
 
     #[DataProvider('supervisors')]
-    public function test_ambiguous_assignments_return_409_without_counting_evaluations(R $role, string $prefix): void
+    public function test_selecting_assignment_does_not_include_ambiguous_inscriptions(R $role, string $prefix): void
     {
         $teacher = $this->context();
         $ids = $this->records($teacher);
         DB::table('asigna_grupo')->insert(['catequista_id' => $teacher->userId, 'grupo_id' => $ids['group'], 'periodo_id' => 1, 'comunidad_id' => 1, 'nivel_id' => 2]);
         $this->login($this->context($role));
-        $this->get('/'.$prefix.'/evaluaciones?asignacion_id='.$ids['assignment'])->assertStatus(409);
+        $this->get('/'.$prefix.'/evaluaciones?asignacion_id='.$ids['assignment'])->assertOk()
+            ->assertViewHas('alumnos', fn ($alumnos) => $alumnos->isEmpty());
         $this->get('/'.$prefix.'/dashboard')->assertViewHas('totalEvaluaciones', 0);
     }
 

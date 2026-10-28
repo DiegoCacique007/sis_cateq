@@ -32,12 +32,11 @@ final class EvaluationsAgent implements Agent
         if (! $facts->resources()) {
             return $this->options->selection($facts->context);
         }
-        $inscriptions = $this->inscriptions->for($facts->context)
+        $inscriptions = ($facts->assignmentId !== null
+            ? $this->inscriptions->forAssignment($facts->context, $facts->assignmentId)
+            : $this->inscriptions->for($facts->context))
             ->when($facts->inscriptionId !== null, fn ($q) => $q->whereKey($facts->inscriptionId))
             ->when($facts->studentId !== null, fn ($q) => $q->where('alumno_id', $facts->studentId));
-        if ($facts->assignmentId !== null) {
-            $inscriptions->whereIn('grupo_id', $this->assignments->for($facts->context)->whereKey($facts->assignmentId)->select('grupo_id'));
-        }
         $rows = $this->evaluations->for($facts->context)
             ->whereIn('inscripcion_id', $inscriptions->select('inscripciones.id'))
             ->when($facts->evaluationId !== null, fn ($q) => $q->whereKey($facts->evaluationId))

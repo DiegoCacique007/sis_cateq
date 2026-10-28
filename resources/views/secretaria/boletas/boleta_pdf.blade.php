@@ -16,7 +16,7 @@
     }
     $esNivelVerde = in_array($nivelNumero, [1, 2, 3], true);
 @endphp
-    <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="utf-8">
@@ -538,65 +538,71 @@
     $romanos = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 @endphp
 
+@if($totalUnidades === 0)
+    <p style="text-align: center; padding: 15px; font-weight: 700;">
+        No hay unidades registradas
+    </p>
+@else
     <!-- Tabla de Calificaciones e Inasistencias -->
-<table class="cal-table">
-    <thead>
-    <tr>
-        <th class="bg-orange" rowspan="2" style="text-align: left; padding-left: 10px;">UNIDAD</th>
-        <th class="bg-orange" colspan="{{ $totalUnidades }}">EVALUACIÓN</th>
-        <th class="bg-orange" rowspan="2" style="width: 90px;">PROMEDIO<br>FINAL</th>
-        <th class="bg-orange" rowspan="2" style="width: 140px; font-size: 6.5pt; padding: 2px;">FIRMA DE LA<br>MADRE PADRE DE<br>FAMILIA O<br>TUTOR(A)</th>
-    </tr>
+    <table class="cal-table">
+        <thead>
+        <tr>
+            <th class="bg-orange" rowspan="2" style="text-align: left; padding-left: 10px;">UNIDAD</th>
+            <th class="bg-orange" colspan="{{ $totalUnidades }}">EVALUACIÓN</th>
+            <th class="bg-orange" rowspan="2" style="width: 90px;">PROMEDIO<br>FINAL</th>
+            <th class="bg-orange" rowspan="2" style="width: 140px; font-size: 6.5pt; padding: 2px;">FIRMA DE LA<br>MADRE PADRE DE<br>FAMILIA O<br>TUTOR(A)</th>
+        </tr>
 
-    <tr>
-        @for($col = 0; $col < $totalUnidades; $col++)
-            <th class="bg-light-orange" style="width: 48px;">{{ $romanos[$col] ?? ($col + 1) }}</th>
-        @endfor
-    </tr>
-    </thead>
-
-    <tbody>
-    @for($i = 0; $i < $totalUnidades; $i++)
-        @php
-            $unidad = $unidades[$i] ?? null;
-            $rowClass = ($i % 2 == 0) ? 'bg-dark-beige' : 'bg-light-beige';
-            $promUnidad = ($unidad && isset($promediosUnidad[$unidad->id])) ? $promediosUnidad[$unidad->id] : null;
-        @endphp
-
-        <tr class="{{ $rowClass }}">
-            <td class="unidad-cell">{{ $i + 1 }}</td>
-
-            {{-- Solo mostrar la calificación final en la columna diagonal correspondiente --}}
+        <tr>
             @for($col = 0; $col < $totalUnidades; $col++)
+                <th class="bg-light-orange" style="width: 48px;">{{ $romanos[$col] ?? ($col + 1) }}</th>
+            @endfor
+        </tr>
+        </thead>
+
+        <tbody>
+        @for($i = 0; $i < $totalUnidades; $i++)
+            @php
+                $unidad = $unidades[$i] ?? null;
+                $rowClass = ($i % 2 == 0) ? 'bg-dark-beige' : 'bg-light-beige';
+                $promUnidad = ($unidad && isset($promediosUnidad[$unidad->id])) ? $promediosUnidad[$unidad->id] : null;
+            @endphp
+
+            <tr class="{{ $rowClass }}">
+                <td class="unidad-cell">{{ $i + 1 }}</td>
+
+                {{-- Solo mostrar la calificación final en la columna diagonal correspondiente --}}
+                @for($col = 0; $col < $totalUnidades; $col++)
+                    <td class="formal-grade">
+                        @if($col === $i && $promUnidad !== null)
+                            {{ $promUnidad }}
+                        @endif
+                    </td>
+                @endfor
+
                 <td class="formal-grade">
-                    @if($col === $i && $promUnidad !== null)
+                    @if($promUnidad !== null)
                         {{ $promUnidad }}
                     @endif
                 </td>
-            @endfor
 
-            <td class="formal-grade">
-                @if($promUnidad !== null)
-                    {{ $promUnidad }}
-                @endif
-            </td>
-
-            <td></td>
-        </tr>
-    @endfor
-
-    <tr class="bg-light-beige">
-        <td class="asistencias-cell">INASISTENCIAS</td>
-
-        @for($col = 0; $col < $totalUnidades; $col++)
-            <td class="formal-grade"></td>
+                <td></td>
+            </tr>
         @endfor
 
-        <td class="total-inasistencias">TOTAL DE<br>INASISTENCIAS</td>
-        <td></td>
-    </tr>
-    </tbody>
-</table>
+        <tr class="bg-light-beige">
+            <td class="asistencias-cell">INASISTENCIAS</td>
+
+            @for($col = 0; $col < $totalUnidades; $col++)
+                <td class="formal-grade"></td>
+            @endfor
+
+            <td class="total-inasistencias">TOTAL DE<br>INASISTENCIAS</td>
+            <td></td>
+        </tr>
+        </tbody>
+    </table>
+@endif
 
 <!-- Bloque de Observaciones -->
 <div class="observaciones">
@@ -638,4 +644,3 @@
 </div>
 </body>
 </html>
-

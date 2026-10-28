@@ -44,8 +44,8 @@ final class AssignmentOptions
     public function selection(AccessContext $context): AgentResponse
     {
         $data = $this->data($context);
-        // Ya limitadas en SQL por AccessibleAsignaciones. La autoridad descarta opciones inconsistentes.
-        $options = array_values(array_filter($data['items'], fn ($item) => $this->access->canUseAsignacion($context, $item['assignmentId'])->isAllowed()));
+        // La consulta ya autoriza cada asignación; la ambigüedad se resuelve por inscripción.
+        $options = $data['items'];
 
         return new AgentResponse('RESOURCE_SELECTION_REQUIRED', 'ASSIGNMENT_SELECTION_REQUIRED', 'chatbot.select_assignment',
             ['resourceType' => 'assignment', 'options' => $options],

@@ -78,10 +78,11 @@ class RuleEngineScopeTest extends CatequesisTestCase
         ]);
         foreach ([I::ViewGroupStudents, I::ViewAttendanceList, I::HowToRecordEvaluations] as $intent) {
             $result = app(RuleEngine::class)->evaluate(new ChatbotFacts($context, $intent, assignmentId: $ids['assignment']));
-            $this->assertSame(S::Ambiguous, $result->result);
-            $this->assertSame('AMBIGUOUS_ASSIGNMENT', $result->code);
-            $this->assertContains('AMB-001', $result->matchedRules);
+            $this->assertSame(S::Allowed, $result->result);
         }
+        $result = app(RuleEngine::class)->evaluate(new ChatbotFacts($context, I::ViewEvaluations, inscriptionId: $ids['inscription']));
+        $this->assertSame(S::Ambiguous, $result->result);
+        $this->assertSame('AMBIGUOUS_ASSIGNMENT', $result->code);
     }
 
     public static function evaluationSelectors(): array

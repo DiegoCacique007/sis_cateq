@@ -15,12 +15,36 @@ final class AccessibleInscripciones
 
     public function for(AccessContext $context): Builder
     {
-        return $this->candidates($context)->where($this->assignmentCount(), '=', 1);
+        $asignaciones = (new AccessibleAsignaciones($this->access))->for($context)
+            ->select('asigna_grupo.id')
+            ->whereColumn('asigna_grupo.grupo_id', 'inscripciones.grupo_id')
+            ->whereColumn('asigna_grupo.periodo_id', 'inscripciones.periodo_id');
+
+        return $this->candidates($context)->where(function (Builder $q) use ($asignaciones) {
+            $q->whereIn('inscripciones.asigna_grupo_id', $asignaciones)
+                ->orWhere(function (Builder $q) {
+                    $q->whereNull('inscripciones.asigna_grupo_id')
+                        ->where($this->assignmentCount(), '=', 1);
+                });
+        });
+    }
+
+    /** La selección reduce el alcance; nunca resuelve una inscripción ambigua. */
+    public function forAssignment(AccessContext $context, int $assignmentId): Builder
+    {
+        $assignment = (new AccessibleAsignaciones($this->access))->for($context)
+            ->whereKey($assignmentId)->select('asigna_grupo.grupo_id')
+            ->whereColumn('asigna_grupo.periodo_id', 'inscripciones.periodo_id');
+
+        return $this->for($context)
+            ->whereIn('inscripciones.grupo_id', $assignment)
+            ->where(fn (Builder $q) => $q->where('inscripciones.asigna_grupo_id', $assignmentId)
+                ->orWhereNull('inscripciones.asigna_grupo_id'));
     }
 
     public function forBoletas(AccessContext $context): Builder
     {
-        $query = $this->candidates($context, true);
+        $query = $this->candidates($context);
         if (! $this->access->can($context, C::ViewBoletas)->isAllowed()) {
             return $query->whereRaw('1 = 0');
         }
@@ -38,7 +62,8 @@ final class AccessibleInscripciones
         return $query->where(function (Builder $q) use ($asignacionesAccesibles, $comunidadesAcademicas) {
             $q->whereIn('inscripciones.asigna_grupo_id', $asignacionesAccesibles)
                 ->orWhere(function (Builder $q) use ($comunidadesAcademicas) {
-                    $q->whereNull('inscripciones.asigna_grupo_id')->where($comunidadesAcademicas, '=', 1);
+                    $q->whereNull('inscripciones.asigna_grupo_id')
+                        ->where($comunidadesAcademicas, '=', 1);
                 });
         });
     }
@@ -57,9 +82,8 @@ final class AccessibleInscripciones
 
     public function forStudentReport(AccessContext $context): Builder
     {
-        if ($context->role !== R::Secretaria) {
-            return $this->for($context);
-        }
+        if ($context->role !== R::Secretaria) return $this->for($context);
+
         $query = Inscripcion::query()->where('inscripciones.periodo_id', $context->activePeriodId)
             ->whereHas('alumno')->whereHas('periodo');
 
@@ -67,17 +91,16 @@ final class AccessibleInscripciones
             ? $query : $query->whereRaw('1 = 0');
     }
 
-    private function candidates(AccessContext $context, bool $forBoletas = false): Builder
+    private function candidates(AccessContext $context): Builder
     {
         $query = Inscripcion::query()->where('inscripciones.periodo_id', $context->activePeriodId)
             ->whereHas('alumno', fn (Builder $q) => $q->whereHas('comunidad'))
             ->whereHas('grupo')->whereHas('periodo');
+
         if (! $this->access->can($context, C::ViewGroupStudents)->isAllowed()) {
             return $query->whereRaw('1 = 0');
         }
-        if ($context->role === R::CoordinadorComunidades && ! $forBoletas) {
-            $query->whereHas('alumno', fn (Builder $q) => $q->where('comunidad_id', $context->communityId));
-        }
+
         $asignaciones = (new AccessibleAsignaciones($this->access))->for($context)
             ->select('asigna_grupo.grupo_id')
             ->whereColumn('asigna_grupo.periodo_id', 'inscripciones.periodo_id');
@@ -88,6 +111,7 @@ final class AccessibleInscripciones
     public function hasAmbiguousAssignment(AccessContext $context, int $id): bool
     {
         return $this->candidates($context)->whereKey($id)
+            ->whereNull('inscripciones.asigna_grupo_id')
             ->where($this->assignmentCount(), '>', 1)->exists();
     }
 

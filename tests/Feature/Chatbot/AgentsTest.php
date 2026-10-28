@@ -37,6 +37,37 @@ class AgentsTest extends CatequesisWebTestCase
         return app(AgentRegistry::class)->resolve($request)->handle($request);
     }
 
+    public static function academicRoles(): array
+    {
+        return array_map(fn ($role) => [$role], R::cases());
+    }
+
+    #[DataProvider('academicRoles')]
+    public function test_agents_isolate_explicit_assignments_with_same_group_and_different_residence(R $role): void
+    {
+        $teacher = $this->context();
+        $first = $this->records($teacher);
+        $second = $this->records($teacher);
+        DB::table('asigna_grupo')->where('id', $second['assignment'])->update(['grupo_id' => $first['group'], 'nivel_id' => 2]);
+        foreach ([$first, $second] as $ids) {
+            DB::table('inscripciones')->where('id', $ids['inscription'])->update(['grupo_id' => $first['group'], 'asigna_grupo_id' => $ids['assignment']]);
+            DB::table('alumnos')->where('id', $ids['student'])->update(['comunidad_id' => 2]);
+        }
+        DB::table('evaluaciones')->where('id', $second['evaluation'])->update(['unidad_id' => 2]);
+        $context = $role === R::Catequista ? $teacher : $this->context($role);
+        foreach ([$first, $second] as $ids) {
+            $students = $this->response($context, I::ViewGroupStudents, ['assignmentId' => $ids['assignment']]);
+            $this->assertSame('OK', $students->status);
+            $this->assertSame([$ids['student']], array_column($students->data['students'], 'id'));
+            $evaluations = $this->response($context, I::ViewEvaluations, ['assignmentId' => $ids['assignment']]);
+            $this->assertSame('OK', $evaluations->status);
+            $this->assertSame([$ids['student']], array_column(array_column($evaluations->data['evaluations'], 'student'), 'id'));
+        }
+        // Una unidad del otro nivel no se vuelve visible por compartir grupo.
+        DB::table('evaluaciones')->where('id', $first['evaluation'])->update(['unidad_id' => 2]);
+        $this->assertSame([], $this->response($context, I::ViewEvaluations, ['assignmentId' => $first['assignment']])->data['evaluations']);
+    }
+
     public function test_groups_only_include_own_live_assignments_in_active_period(): void
     {
         $context = $this->context();
@@ -142,11 +173,11 @@ class AgentsTest extends CatequesisWebTestCase
         $ids = $this->records($context);
         DB::table('asigna_grupo')->insert(['catequista_id' => $context->userId, 'grupo_id' => $ids['group'], 'nivel_id' => 2, 'periodo_id' => 1, 'comunidad_id' => 1]);
         $response = $this->response($context, I::ViewGroupStudents, ['assignmentId' => $ids['assignment']]);
-        $this->assertSame('AMBIGUOUS', $response->status);
-        $this->assertSame('AMBIGUOUS_ASSIGNMENT', $response->code);
-        $this->assertSame([], $response->data);
+        $this->assertSame('OK', $response->status);
+        $this->assertSame([], $response->data['students']);
         $selection = $this->response($context, I::ViewGroupStudents);
-        $this->assertSame([], $selection->data['options']);
+        $this->assertCount(2, $selection->data['options']);
+        $this->assertSame('ambiguous', app(\App\Services\Authorization\CatequesisAccess::class)->canViewInscripcion($context, $ids['inscription'])->state);
     }
 
     public function test_attendance_only_offers_existing_navigation_for_authorized_assignment(): void

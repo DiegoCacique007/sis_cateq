@@ -65,34 +65,18 @@ final class CatequesisAccess
 
     public function canUseAsignacion(AccessContext $context, int $id): AccessDecision
     {
-        $decision = $this->canViewAsignacion($context, $id);
-        if (! $decision->isAllowed()) {
-            return $decision;
-        }
-        $assignment = (new AccessibleAsignaciones($this))->for($context)->findOrFail($id);
-
-        return AccessibleAsignaciones::valid()->where('grupo_id', $assignment->grupo_id)
-            ->where('periodo_id', $assignment->periodo_id)->count() === 1
-            ? AccessDecision::allow() : AccessDecision::ambiguous();
+        // Seleccionar una asignación no concede inscripciones por compartir grupo.
+        return $this->canViewAsignacion($context, $id);
     }
 
     public function canUseInscripcionAsignacion(AccessContext $context, int $inscripcionId, int $asignacionId): AccessDecision
     {
-        if ($this->can($context, C::ViewBoletas)->isAllowed()) {
-            return $this->canViewBoleta($context, $inscripcionId, $asignacionId);
-        }
-
         $decision = $this->canViewInscripcion($context, $inscripcionId);
-        if (! $decision->isAllowed()) {
-            return $decision;
-        }
-        $assignment = (new AccessibleAsignaciones($this))->for($context)->find($asignacionId);
-        if (! $assignment) {
-            return AccessDecision::deny();
-        }
+        if (! $decision->isAllowed()) return $decision;
 
-        return $this->exists((new AccessibleInscripciones($this))->for($context)->whereKey($inscripcionId)
-            ->where('grupo_id', $assignment->grupo_id)->where('periodo_id', $assignment->periodo_id)->exists());
+        $query = (new AccessibleInscripciones($this))->forAssignment($context, $asignacionId)->whereKey($inscripcionId);
+
+        return $this->exists($query->exists());
     }
 
     public function canViewAlumno(AccessContext $context, int $id): AccessDecision
@@ -114,24 +98,35 @@ final class CatequesisAccess
         return $this->evaluation($context, $id, C::ManageEvaluations);
     }
 
-    public function canCaptureEvaluacion(AccessContext $context, int $inscripcionId, int $unidadId, int $rubroId): AccessDecision
+    public function canCaptureEvaluacion(AccessContext $context, int $inscripcionId, int $unidadId, int $rubroId, ?int $asignacionId = null): AccessDecision
     {
         $decision = $this->can($context, C::ManageEvaluations);
-        if (! $decision->isAllowed()) {
-            return $decision;
-        }
+        if (! $decision->isAllowed()) return $decision;
+
         $decision = $this->canViewInscripcion($context, $inscripcionId);
-        if (! $decision->isAllowed()) {
-            return $decision;
+        if (! $decision->isAllowed()) return $decision;
+
+        if ($asignacionId !== null) {
+            $decision = $this->canUseInscripcionAsignacion($context, $inscripcionId, $asignacionId);
+            if (! $decision->isAllowed()) return $decision;
         }
 
-        $inscription = (new AccessibleInscripciones($this))->for($context)->whereKey($inscripcionId);
-        $matching = (new AccessibleAsignaciones($this))->for($context)
-            ->whereIn('asigna_grupo.grupo_id', $inscription->select('inscripciones.grupo_id'))
-            ->whereIn('asigna_grupo.nivel_id', \App\Models\Secretaria\Unidad::query()
-                ->whereKey($unidadId)->select('unidades.nivel_id'))->exists();
+        $inscripcion = (new AccessibleInscripciones($this))->for($context)->whereKey($inscripcionId)->first();
+        $unidad = \App\Models\Secretaria\Unidad::query()->find($unidadId);
+        if (! $inscripcion || ! $unidad || ! \App\Models\Secretaria\Rubro::query()->whereKey($rubroId)->exists()) {
+            return AccessDecision::deny();
+        }
 
-        return $this->exists($matching && \App\Models\Secretaria\Rubro::query()->whereKey($rubroId)->exists());
+        $asignaciones = (new AccessibleAsignaciones($this))->for($context)
+            ->where('asigna_grupo.grupo_id', $inscripcion->grupo_id)
+            ->where('asigna_grupo.periodo_id', $inscripcion->periodo_id)
+            ->where('asigna_grupo.nivel_id', $unidad->nivel_id);
+
+        if ($inscripcion->asigna_grupo_id !== null) {
+            $asignaciones->whereKey($inscripcion->asigna_grupo_id);
+        }
+
+        return $this->exists($asignaciones->exists());
     }
 
     public function canViewBoleta(AccessContext $context, int $inscripcionId, ?int $asignacionId = null): AccessDecision

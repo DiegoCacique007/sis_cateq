@@ -2,8 +2,14 @@
 
 namespace App\Http\Controllers\Secretaria;
 
+use App\Enums\CatequesisCapability as C;
 use App\Http\Controllers\Controller;
+use App\Http\Support\CatequesisHttp;
 use App\Models\Secretaria\Evaluacion;
+use App\Models\Secretaria\Rubro;
+use App\Queries\AccessibleEvaluaciones;
+use App\Queries\AccessibleInscripciones;
+use App\Services\Authorization\CatequesisAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -11,7 +17,8 @@ class EvaluacionController extends Controller
 {
     public function index(Request $request)
     {
-        $periodoId = session('periodo_activo_id');
+        $context = app(CatequesisHttp::class)->context($request, C::ViewEvaluations);
+        $periodoId = $context->activePeriodId;
         $grupoId = $request->input('grupo_id');
         $unidadId = $request->input('unidad_id');
 
@@ -56,6 +63,7 @@ class EvaluacionController extends Controller
 
         if ($contextoCompleto) {
             $alumnos = DB::table('inscripciones')
+                ->whereIn('inscripciones.id', app(AccessibleInscripciones::class)->for($context)->select('inscripciones.id'))
                 ->join('alumnos', 'inscripciones.alumno_id', '=', 'alumnos.id')
                 ->where('inscripciones.periodo_id', $periodoId)
                 ->where('inscripciones.grupo_id', $grupoId)
@@ -73,7 +81,7 @@ class EvaluacionController extends Controller
             $inscripcionIds = $alumnos->pluck('inscripcion_id')->toArray();
 
             if (!empty($inscripcionIds)) {
-                $evaluacionesRaw = DB::table('evaluaciones')
+                $evaluacionesRaw = app(AccessibleEvaluaciones::class)->for($context)
                     ->whereIn('inscripcion_id', $inscripcionIds)
                     ->where('unidad_id', $unidadId)
                     ->whereNull('deleted_at')
@@ -105,6 +113,7 @@ class EvaluacionController extends Controller
             'grupo_id' => ['required', 'exists:grupos,id'],
             'unidad_id' => ['required', 'exists:unidades,id'],
             'calificaciones' => ['required', 'array'],
+            'calificaciones.*' => ['required', 'array', 'min:1'],
             'calificaciones.*.*' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ], [
             'grupo_id.required' => 'Selecciona un grupo.',
@@ -118,59 +127,66 @@ class EvaluacionController extends Controller
             'calificaciones.*.*.max' => 'La calificación no puede ser mayor a 100.',
         ]);
 
-        $validated['periodo_id'] = session('periodo_activo_id');
-
-        $inscripcionesValidas = DB::table('inscripciones')
-            ->where('periodo_id', $validated['periodo_id'])
-            ->where('grupo_id', $validated['grupo_id'])
-            ->whereNull('deleted_at')
-            ->pluck('id')
-            ->map(fn ($id) => (string) $id)
-            ->toArray();
+        $http = app(CatequesisHttp::class);
+        $context = $http->context($request, C::ManageEvaluations);
+        $access = app(CatequesisAccess::class);
+        $validated['periodo_id'] = $context->activePeriodId;
 
         $guardadas = 0;
         $eliminadas = 0;
 
-        foreach ($validated['calificaciones'] as $inscripcionId => $rubrosData) {
-            if (!in_array((string) $inscripcionId, $inscripcionesValidas, true)) {
-                continue;
-            }
+        DB::transaction(function () use ($validated, $context, $access, $http, &$guardadas, &$eliminadas) {
+            foreach ($validated['calificaciones'] as $inscripcionId => $rubrosData) {
+                abort_unless(ctype_digit((string) $inscripcionId) && (int) $inscripcionId > 0, 404);
+                $http->enforce($access->canViewInscripcion($context, (int) $inscripcionId));
+                app(AccessibleInscripciones::class)->for($context)->where('grupo_id', $validated['grupo_id'])
+                    ->lockForUpdate()->findOrFail($inscripcionId);
 
-            foreach ($rubrosData as $rubroId => $calificacion) {
-                $evaluacion = Evaluacion::withTrashed()
-                    ->where('inscripcion_id', $inscripcionId)
-                    ->where('unidad_id', $validated['unidad_id'])
-                    ->where('rubro_id', $rubroId)
-                    ->first();
-
-                if ($calificacion === null || $calificacion === '') {
-                    if ($evaluacion && !$evaluacion->trashed()) {
-                        $evaluacion->delete();
-                        $eliminadas++;
+                foreach ($rubrosData as $rubroId => $calificacion) {
+                    abort_unless(ctype_digit((string) $rubroId) && (int) $rubroId > 0, 404);
+                    $http->enforce($access->canCaptureEvaluacion($context, (int) $inscripcionId, (int) $validated['unidad_id'], (int) $rubroId));
+                    $rubro = Rubro::findOrFail($rubroId);
+                    if ($calificacion !== null && (float) $calificacion > (float) $rubro->valor) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['calificaciones' => 'La calificación no puede superar el valor máximo del rubro.']);
                     }
-                    continue;
-                }
+                    $matches = app(AccessibleEvaluaciones::class)->for($context)->withTrashed()
+                        ->where('inscripcion_id', $inscripcionId)
+                        ->where('unidad_id', $validated['unidad_id'])
+                        ->where('rubro_id', $rubroId)
+                        ->lockForUpdate()->get();
+                    abort_if($matches->count() > 1, 409, 'Existen evaluaciones duplicadas. Solicita revisión a Secretaría.');
+                    $evaluacion = $matches->isEmpty() ? null : $matches->sole();
 
-                if ($evaluacion) {
-                    if ($evaluacion->trashed()) {
-                        $evaluacion->restore();
+                    if ($calificacion === null || $calificacion === '') {
+                        if ($evaluacion && !$evaluacion->trashed()) {
+                            $evaluacion->delete();
+                            $eliminadas++;
+                        }
+                        continue;
                     }
-                    $evaluacion->update([
-                        'calificacion' => $calificacion,
-                    ]);
-                } else {
-                    Evaluacion::create([
-                        'inscripcion_id' => $inscripcionId,
-                        'unidad_id' => $validated['unidad_id'],
-                        'rubro_id' => $rubroId,
-                        'calificacion' => $calificacion,
-                        'periodo_id' => $validated['periodo_id'],
-                    ]);
-                }
 
-                $guardadas++;
+                    if ($evaluacion) {
+                        if ($evaluacion->trashed()) {
+                            $evaluacion->restore();
+                        }
+                        $evaluacion->update([
+                            'calificacion' => $calificacion,
+                            'periodo_id' => $context->activePeriodId,
+                        ]);
+                    } else {
+                        Evaluacion::create([
+                            'inscripcion_id' => $inscripcionId,
+                            'unidad_id' => $validated['unidad_id'],
+                            'rubro_id' => $rubroId,
+                            'calificacion' => $calificacion,
+                            'periodo_id' => $validated['periodo_id'],
+                        ]);
+                    }
+
+                    $guardadas++;
+                }
             }
-        }
+        });
 
         $mensaje = "Evaluaciones guardadas correctamente. Registros actualizados: {$guardadas}.";
 
@@ -187,9 +203,12 @@ class EvaluacionController extends Controller
             ->with('success', $mensaje);
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
-        $evaluacion = Evaluacion::findOrFail($id);
+        $http = app(CatequesisHttp::class);
+        $context = $http->context($request, C::ManageEvaluations);
+        $http->enforce(app(CatequesisAccess::class)->canManageEvaluacion($context, (int) $id));
+        $evaluacion = app(AccessibleEvaluaciones::class)->for($context)->findOrFail($id);
         $evaluacion->delete();
 
         return redirect()

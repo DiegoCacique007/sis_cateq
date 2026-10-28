@@ -32,8 +32,7 @@ final class StudentsAgent implements Agent
         if ($facts->assignmentId === null) {
             return $this->options->selection($facts->context);
         }
-        $groups = $this->assignments->for($facts->context)->whereKey($facts->assignmentId)->select('grupo_id');
-        $inscriptions = $this->inscriptions->for($facts->context)->whereIn('grupo_id', $groups)->select('alumno_id');
+        $inscriptions = $this->inscriptions->forAssignment($facts->context, $facts->assignmentId)->select('alumno_id');
         $rows = $this->students->for($facts->context)->whereIn('alumnos.id', $inscriptions)
             ->select(['id', 'nombre', 'apellido_paterno', 'apellido_materno'])->orderBy('id')->limit(101)->get();
 

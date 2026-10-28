@@ -48,7 +48,7 @@ class MiGrupoController extends Controller
         if ($asignacionId) {
             $http->enforce(app(CatequesisAccess::class)->canUseAsignacion($context, $asignacionId));
             $asignacion = $asignaciones->where('asignacion_id', $asignacionId)->sole();
-            $inscripciones = app(AccessibleInscripciones::class)->for($context)->where('grupo_id', $asignacion->grupo_id);
+            $inscripciones = app(AccessibleInscripciones::class)->forAssignment($context, (int) $asignacionId);
             $alumnos = app(AccessibleAlumnos::class)->for($context)->whereIn('alumnos.id', $inscripciones->select('alumno_id'))
                 ->orderBy('apellido_paterno')->orderBy('apellido_materno')->orderBy('nombre')->get()
                 ->map(fn ($a) => (object) ['id' => $a->id, 'alumno' => $a->nombre_completo]);
