@@ -1,136 +1,136 @@
-@extends($layout_role ?? 'layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
 
 @php
     $route_name = ($route_prefix ?? 'secretaria.') . 'evaluaciones.index';
+    // El periodo se selecciona desde la barra superior del sistema.
+    // Se conserva este parámetro porque el controlador actual lo utiliza para la consulta.
+    $periodoActivoId = session('periodo_activo_id', $periodoId ?? '');
 @endphp
 
-@section('title', 'Evaluaciones por Grupo - Secretaría')
-@section('header_title', 'Evaluaciones por Grupo')
+@section('title', 'Evaluaciones - Secretaría')
+@section('header_title', 'Evaluaciones')
+@section('header_subtitle', 'Consulta las calificaciones registradas por los catequistas durante el periodo activo.')
 
 @section('content')
-        $periodoSeleccionado = $periodos->firstWhere('id', (int) $periodoId);
-        $grupoSeleccionado = $grupos->firstWhere('id', (int) $grupoId);
-        $unidadSeleccionada = $unidades->firstWhere('id', (int) $unidadId);
+    @php
+        // Los indicadores corresponden únicamente al grupo y unidad consultados.
+        // No se calculan totales generales porque el controlador entrega el contexto seleccionado.
+        $totalAlumnosEvaluacion = null;
+        $totalRubrosEvaluacion = null;
+        $totalCalificacionesRegistradas = null;
+        $totalCalificacionesPendientes = null;
 
-    <div class="card card-parroquia module-card border-0 shadow-sm mb-4">
-        <div class="card-header bg-white py-3">
-            <div>
-                <h5 class="fw-bold mb-0 module-title">Captura guiada de evaluaciones</h5>
-                <small class="text-muted">
-                    Selecciona el periodo, grupo y unidad. Después se mostrarán los alumnos para capturar todas sus calificaciones de esta unidad.
-                </small>
+        if ($contextoCompleto) {
+            $totalAlumnosEvaluacion = $alumnos->count();
+            $totalRubrosEvaluacion = $rubros->count();
+            $totalCalificacionesRegistradas = 0;
+
+            foreach ($alumnos as $alumno) {
+                foreach ($rubros as $rubro) {
+                    $calificacion = $calificacionesMap[$alumno->inscripcion_id][$rubro->id]->calificacion ?? null;
+                    // Cero es una calificación registrada, no una calificación pendiente.
+                    if ($calificacion !== null && $calificacion !== '') {
+                        $totalCalificacionesRegistradas++;
+                    }
+                }
+            }
+
+            $totalCalificacionesPendientes = ($totalAlumnosEvaluacion * $totalRubrosEvaluacion)
+                - $totalCalificacionesRegistradas;
+        }
+    @endphp
+
+    <div class="gu-wrap lst-wrap">
+        {{-- Mismos indicadores de colores que Gestión de alumnos, pero informativos (sin filtros adicionales). --}}
+        <x-listado.resumen etiqueta="Resumen de evaluaciones del grupo y unidad seleccionados">
+            <div class="gu-stat gu-blue">
+                <span class="gu-stat-icon"><i class="bi bi-people-fill" aria-hidden="true"></i></span>
+                <span class="gu-stat-info">
+                    <span class="gu-stat-title">Alumnos del grupo</span>
+                    <strong class="gu-stat-value">{{ $totalAlumnosEvaluacion ?? '—' }}</strong>
+                </span>
             </div>
-        </div>
-
-        <div class="card-body">
-            <form method="GET" action="{{ route($route_name) }}" class="row g-3">
-                <div class="col-md-4">
-                    <label class="form-label">Periodo</label>
-                    <select name="periodo_id" class="form-select" required>
-                        <option value="">Selecciona un periodo</option>
-                        @foreach($periodos as $periodo)
-                            <option value="{{ $periodo->id }}" {{ (string) $periodoId === (string) $periodo->id ? 'selected' : '' }}>
-                                {{ $periodo->text }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div class="col-md-4">
-                    <label class="form-label">Grupo</label>
-                    <select name="grupo_id" class="form-select" required>
-                        <option value="">Selecciona un grupo</option>
-                        @foreach($grupos as $grupo)
-                            <option value="{{ $grupo->id }}" {{ (string) $grupoId === (string) $grupo->id ? 'selected' : '' }}>
-                                {{ $grupo->nombre }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div class="col-md-4">
-                    <label class="form-label">Unidad</label>
-                    <select name="unidad_id" class="form-select" required>
-                        <option value="">Selecciona una unidad</option>
-                        @foreach($unidades as $unidad)
-                            <option value="{{ $unidad->id }}" {{ (string) $unidadId === (string) $unidad->id ? 'selected' : '' }}>
-                                {{ $unidad->text }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div class="col-12 d-flex flex-column flex-md-row justify-content-end gap-2 mt-2">
-                    <a href="{{ route($route_name) }}" class="btn btn-outline-secondary rounded-pill px-4">
-                        <i class="bi bi-arrow-counterclockwise me-1"></i>
-                        Limpiar
-                    </a>
-
-                    <button class="btn btn-parroquia rounded-pill px-4">
-                        <i class="bi bi-search me-1"></i>
-                        Buscar alumnos
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    @if($contextoCompleto)
-        <div class="row g-3 mb-4">
-            <div class="col-md-4">
-                <div class="card border-0 shadow-sm h-100" style="border-radius: 16px;">
-                    <div class="card-body">
-                        <span class="cell-subtitle">Periodo</span>
-                        <span class="cell-title">{{ $periodoSeleccionado->text ?? 'No seleccionado' }}</span>
-                    </div>
-                </div>
+            <div class="gu-stat gu-orange">
+                <span class="gu-stat-icon"><i class="bi bi-ui-checks-grid" aria-hidden="true"></i></span>
+                <span class="gu-stat-info">
+                    <span class="gu-stat-title">Rubros de la unidad</span>
+                    <strong class="gu-stat-value">{{ $totalRubrosEvaluacion ?? '—' }}</strong>
+                </span>
             </div>
+            <div class="gu-stat gu-green">
+                <span class="gu-stat-icon"><i class="bi bi-clipboard-check-fill" aria-hidden="true"></i></span>
+                <span class="gu-stat-info">
+                    <span class="gu-stat-title">Calificaciones registradas</span>
+                    <strong class="gu-stat-value">{{ $totalCalificacionesRegistradas ?? '—' }}</strong>
+                </span>
+            </div>
+            <div class="gu-stat gu-red">
+                <span class="gu-stat-icon"><i class="bi bi-clock-history" aria-hidden="true"></i></span>
+                <span class="gu-stat-info">
+                    <span class="gu-stat-title">Calificaciones pendientes</span>
+                    <strong class="gu-stat-value">{{ $totalCalificacionesPendientes ?? '—' }}</strong>
+                </span>
+            </div>
+        </x-listado.resumen>
 
-            <div class="col-md-4">
-                <div class="card border-0 shadow-sm h-100" style="border-radius: 16px;">
-                    <div class="card-body">
-                        <span class="cell-subtitle">Grupo</span>
-                        <span class="cell-title">{{ $grupoSeleccionado->nombre ?? 'No seleccionado' }}</span>
-                    </div>
-                </div>
+        {{-- Mismo panel de filtros y tipografía de Gestión de alumnos. --}}
+        <x-listado.filtros
+            :action="route($route_name)"
+            :limpiar="route($route_name)"
+            insignia="Consulta de evaluaciones"
+            descripcion="Selecciona grupo, nivel y unidad para consultar las calificaciones del periodo activo.">
+
+            <input type="hidden" name="periodo_id" value="{{ $periodoActivoId }}">
+
+            <div class="col-12 col-md-4 col-lg-3">
+                <label for="grupo_id" class="form-label small fw-semibold mb-1">Grupo</label>
+                <select id="grupo_id" name="grupo_id" class="form-select" required>
+                    <option value="">Selecciona un grupo</option>
+                    @foreach($grupos as $grupo)
+                        <option value="{{ $grupo->id }}" @selected((string) $grupoId === (string) $grupo->id)>
+                            {{ $grupo->nombre }}
+                        </option>
+                    @endforeach
+                </select>
             </div>
 
-            <div class="col-md-4">
-                <div class="card border-0 shadow-sm h-100" style="border-radius: 16px;">
-                    <div class="card-body">
-                        <span class="cell-subtitle">Unidad</span>
-                        <span class="cell-title">{{ $unidadSeleccionada->text ?? 'No seleccionada' }}</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="card card-parroquia module-card border-0 shadow-sm">
-            <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
-                <div>
-                    <h5 class="fw-bold mb-0 module-title">Alumnos del grupo</h5>
-                    <small class="text-muted">
-                        Captura la calificación de cada alumno. Si dejas un campo vacío, quedará pendiente o se eliminará la calificación existente.
-                    </small>
-                </div>
-
-                <span class="soft-badge">
-                <i class="bi bi-people"></i>
-                {{ $alumnos->count() }} alumno(s)
-            </span>
+            <div class="col-12 col-md-4 col-lg-3">
+                <label for="nivel_id" class="form-label small fw-semibold mb-1">Nivel</label>
+                <select id="nivel_id" name="nivel_id" class="form-select" required>
+                    <option value="">Selecciona un nivel</option>
+                    @foreach($niveles as $nivel)
+                        <option value="{{ $nivel->id }}" @selected((string) $nivelId === (string) $nivel->id)>
+                            {{ $nivel->nivel }}
+                        </option>
+                    @endforeach
+                </select>
             </div>
 
-            @if($alumnos->count() > 0)
-                <form method="POST"
-                      action="{{ route('secretaria.evaluaciones.guardarMasivo') }}"
-                      class="js-confirm-save-form"
-                      data-message="Se guardarán las calificaciones capturadas para este grupo.">
-                    @csrf
+            <div class="col-12 col-md-4 col-lg-4">
+                <label for="unidad_id" class="form-label small fw-semibold mb-1">Unidad</label>
+                <select id="unidad_id" name="unidad_id" class="form-select" required>
+                    <option value="">Selecciona una unidad</option>
+                    @foreach($unidades as $unidad)
+                        <option value="{{ $unidad->id }}" data-nivel-id="{{ $unidad->nivel_id }}"
+                            @selected((string) $unidadId === (string) $unidad->id)>
+                            {{ $unidad->text }}
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+        </x-listado.filtros>
 
-                    <input type="hidden" name="periodo_id" value="{{ $periodoId }}">
-                    <input type="hidden" name="grupo_id" value="{{ $grupoId }}">
-                    <input type="hidden" name="unidad_id" value="{{ $unidadId }}">
+        {{-- Sin los tres recuadros redundantes de Periodo, Grupo y Unidad. --}}
+        @if($contextoCompleto)
+            <x-listado.resultados
+                :titulo="'Evaluaciones del grupo '.($grupoSeleccionado->nombre ?? 'seleccionado')"
+                :total="$alumnos->count()"
+                unidad="alumno"
+                unidades="alumnos"
+                :ayuda="'Unidad: '.($unidadSeleccionada->text ?? 'No seleccionada').' · Consulta de solo lectura.'">
 
+                @if($alumnos->count() > 0)
+                    {{-- Se conserva la tabla de calificaciones; Secretaría no puede editarlas. --}}
                     <div class="table-responsive">
                         <table class="table table-hover align-middle mb-0">
                             <thead>
@@ -147,7 +147,6 @@
                             @foreach($alumnos as $index => $alumno)
                                 <tr>
                                     <td class="fw-bold text-muted">{{ $index + 1 }}</td>
-
                                     <td>
                                         <span class="cell-title">{{ $alumno->alumno_nombre }}</span>
                                         <span class="cell-subtitle">Alumno del grupo seleccionado</span>
@@ -158,21 +157,7 @@
                                             $calificacion = $calificacionesMap[$alumno->inscripcion_id][$rubro->id]->calificacion ?? null;
                                         @endphp
                                         <td class="text-center">
-                                            @if(auth()->check() && auth()->user()->role === 'secretaria')
-                                                <input
-                                                    type="number"
-                                                    name="calificaciones[{{ $alumno->inscripcion_id }}][{{ $rubro->id }}]"
-                                                    value="{{ old('calificaciones.' . $alumno->inscripcion_id . '.' . $rubro->id, $calificacion) }}"
-                                                    class="form-control mx-auto text-center fw-bold"
-                                                    style="max-width: 90px; padding: 4px;"
-                                                    min="0"
-                                                    max="100"
-                                                    step="0.1"
-                                                    placeholder="-"
-                                                >
-                                            @else
-                                                <span class="fw-bold fs-6">{{ $calificacion !== null ? $calificacion : '-' }}</span>
-                                            @endif
+                                            <span class="fw-bold fs-6">{{ $calificacion !== null ? $calificacion : '—' }}</span>
                                         </td>
                                     @endforeach
                                 </tr>
@@ -180,45 +165,72 @@
                             </tbody>
                         </table>
                     </div>
+                @else
+                    <x-listado.vacio
+                        titulo="No hay alumnos inscritos"
+                        texto="No se encontraron alumnos para el grupo y el periodo activo seleccionados." />
+                @endif
+            </x-listado.resultados>
 
-                    <div class="card-footer bg-white d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-                        @if(auth()->check() && auth()->user()->role === 'secretaria')
-                        <small class="text-muted">
-                            Revisa las calificaciones antes de guardar. Los valores deben estar entre 0 y 100.
-                        </small>
-
-                        <button class="btn btn-parroquia rounded-pill px-4">
-                            <i class="bi bi-save me-1"></i>
-                            Guardar evaluaciones
-                        </button>
-                        @else
-                        <small class="text-muted">
-                            Vista de sólo lectura.
-                        </small>
-                        @endif
-                    </div>
-                </form>
-            @else
-                <div class="card-body">
-                    <div class="text-center p-5">
-                        <i class="bi bi-inbox fs-1 text-muted d-block mb-3"></i>
-                        <h6 class="fw-bold text-dark">No hay alumnos inscritos</h6>
-                        <p class="text-muted mb-0">
-                            No se encontraron alumnos para el periodo y grupo seleccionados.
-                        </p>
-                    </div>
-                </div>
-            @endif
-        </div>
-    @else
-        <div class="card border-0 shadow-sm" style="border-radius: 18px;">
-            <div class="card-body text-center p-5">
-                <i class="bi bi-funnel fs-1 text-primary d-block mb-3"></i>
-                <h5 class="fw-bold module-title">Selecciona los filtros para iniciar</h5>
-                <p class="text-muted mb-0">
-                    Para capturar evaluaciones, primero selecciona periodo, grupo y unidad.
-                </p>
-            </div>
-        </div>
-    @endif
+            <p class="gu-note mt-3">
+                <i class="bi bi-eye me-1" aria-hidden="true"></i>
+                Esta pantalla es de solo lectura. Los catequistas registran y actualizan las evaluaciones desde su módulo.
+            </p>
+        @else
+            <x-listado.vacio
+                titulo="Selecciona grupo, nivel y unidad"
+                texto="Utiliza los filtros para consultar las calificaciones del periodo activo." />
+        @endif
+    </div>
 @endsection
+
+@push('scripts')
+    <script>
+        (() => {
+            const grupo = document.getElementById('grupo_id');
+            const nivel = document.getElementById('nivel_id');
+            const unidad = document.getElementById('unidad_id');
+            if (!grupo || !nivel || !unidad) return;
+
+            // Solo IDs: no se insertan nombres de alumnos en JavaScript.
+            const correspondencias = @json($gruposNiveles);
+            const nivelesPorGrupo = new Map();
+            correspondencias.forEach(({grupo_id, nivel_id}) => {
+                const clave = String(grupo_id);
+                if (!nivelesPorGrupo.has(clave)) nivelesPorGrupo.set(clave, new Set());
+                nivelesPorGrupo.get(clave).add(String(nivel_id));
+            });
+
+            const actualizarUnidades = (restablecer = false) => {
+                if (restablecer) unidad.value = '';
+                const nivelActual = nivel.value;
+                unidad.disabled = !nivelActual;
+                Array.from(unidad.options).forEach((opcion) => {
+                    if (!opcion.value) return;
+                    const permitida = !!nivelActual && opcion.dataset.nivelId === nivelActual;
+                    opcion.hidden = !permitida;
+                    opcion.disabled = !permitida;
+                });
+                if (unidad.selectedOptions[0]?.disabled) unidad.value = '';
+            };
+
+            const actualizarNiveles = (restablecer = false) => {
+                if (restablecer) nivel.value = '';
+                const disponibles = nivelesPorGrupo.get(grupo.value) || new Set();
+                nivel.disabled = !grupo.value;
+                Array.from(nivel.options).forEach((opcion) => {
+                    if (!opcion.value) return;
+                    const permitida = disponibles.has(opcion.value);
+                    opcion.hidden = !permitida;
+                    opcion.disabled = !permitida;
+                });
+                if (nivel.selectedOptions[0]?.disabled) nivel.value = '';
+                actualizarUnidades(restablecer);
+            };
+
+            grupo.addEventListener('change', () => actualizarNiveles(true));
+            nivel.addEventListener('change', () => actualizarUnidades(true));
+            actualizarNiveles();
+        })();
+    </script>
+@endpush

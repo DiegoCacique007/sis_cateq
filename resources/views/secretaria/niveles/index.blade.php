@@ -1,336 +1,253 @@
-@extends($layout_role ?? 'layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
+
+@php
+    $esSecretaria = auth()->check() && auth()->user()->role === 'secretaria';
+    $rutaListado = ($route_prefix ?? 'secretaria.').'niveles.index';
+@endphp
 
 @section('title', 'Niveles - Secretaría')
-@section('header_title', 'Gestión de Niveles')
+@section('header_title', 'Niveles')
+@section('header_subtitle', 'Registro, búsqueda y administración de los niveles de catequesis.')
+
+@section('header_actions')
+    @if($esSecretaria)
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCrear">
+            <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo nivel
+        </button>
+    @endif
+@endsection
 
 @section('content')
-    <style>
-        .niveles-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            gap: 1.5rem;
-            padding: 1.5rem;
+    @php
+        // El listado y sus filtros siguen siendo los que entrega el controlador actual.
+        $search = request()->query('search', '');
+        $search = is_string($search) ? trim($search) : '';
+        $perPageSolicitado = request()->query('per_page', 25);
+        $perPage = in_array((int) $perPageSolicitado, [10, 25, 50, 100], true)
+            ? (int) $perPageSolicitado : 25;
+        $periodoActivoId = session('periodo_activo_id');
+
+        // Los indicadores son informativos, no aplican filtros y no se basan
+        // solo en los registros de la página actual. Se evitan datos personales.
+        $resumen = [];
+        if ($esSecretaria) {
+            $totalNiveles = \Illuminate\Support\Facades\DB::table('niveles')
+                ->whereNull('deleted_at')
+                ->count();
+
+            $conUnidades = \Illuminate\Support\Facades\DB::table('niveles')
+                ->whereNull('niveles.deleted_at')
+                ->whereExists(function ($q) {
+                    $q->selectRaw('1')
+                        ->from('unidades')
+                        ->whereColumn('unidades.nivel_id', 'niveles.id')
+                        ->whereNull('unidades.deleted_at');
+                })
+                ->count();
+
+            $conGrupos = $periodoActivoId
+                ? \Illuminate\Support\Facades\DB::table('niveles')
+                    ->whereNull('niveles.deleted_at')
+                    ->whereExists(function ($q) use ($periodoActivoId) {
+                        $q->selectRaw('1')
+                            ->from('asigna_grupo')
+                            ->join('grupos', 'grupos.id', '=', 'asigna_grupo.grupo_id')
+                            ->whereColumn('asigna_grupo.nivel_id', 'niveles.id')
+                            ->where('asigna_grupo.periodo_id', $periodoActivoId)
+                            ->whereNull('asigna_grupo.deleted_at')
+                            ->whereNull('grupos.deleted_at');
+                    })
+                    ->count()
+                : null;
+
+            $resumen = [
+                ['titulo' => 'Todos los niveles', 'valor' => $totalNiveles, 'icono' => 'bi-layers-fill', 'color' => 'gu-blue'],
+                ['titulo' => 'Con unidades registradas', 'valor' => $conUnidades, 'icono' => 'bi-journal-check', 'color' => 'gu-green'],
+                ['titulo' => 'Sin unidades registradas', 'valor' => max(0, $totalNiveles - $conUnidades), 'icono' => 'bi-journal-x', 'color' => 'gu-orange'],
+                ['titulo' => 'Con grupos en el periodo actual', 'valor' => $conGrupos, 'icono' => 'bi-diagram-3-fill', 'color' => 'gu-red'],
+            ];
         }
+    @endphp
 
-        .nivel-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 0.75rem;
-            padding: 1.25rem;
-            position: relative;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-            transition: all 0.3s ease;
-            font-family: 'Inter', 'Segoe UI', 'Roboto', sans-serif;
-            display: flex;
-            flex-direction: column;
-            min-height: 145px;
-        }
-
-        .nivel-card:hover {
-            transform: translateY(-4px);
-            box-shadow:
-                0 10px 15px -3px rgba(30, 58, 138, 0.10),
-                0 4px 6px -2px rgba(30, 58, 138, 0.05);
-        }
-
-        .nivel-card .card-header-content {
-            margin-bottom: 1rem;
-            padding-right: 4.5rem;
-        }
-
-        .nivel-card .level-name {
-            color: #1e3a8a;
-            font-weight: 700;
-            font-size: 1.08rem;
-            margin: 0 0 0.25rem 0;
-            line-height: 1.25;
-        }
-
-        .nivel-card .level-subtitle {
-            color: #64748b;
-            font-weight: 400;
-            font-size: 0.875rem;
-            display: block;
-        }
-
-        .nivel-card .card-body-content {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-top: auto;
-        }
-
-        .nivel-card .info-badge {
-            background-color: #ecfdf5;
-            color: #059669;
-            border: 1px solid #10b981;
-            border-radius: 9999px;
-            padding: 0.25rem 0.75rem;
-            font-size: 0.85rem;
-            font-weight: 400;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-        }
-
-        .nivel-card .level-badge {
-            background-color: #ecfdf5;
-            color: #059669;
-            border: 1px solid #10b981;
-        }
-
-        .nivel-card .card-actions {
-            position: absolute;
-            top: 1.25rem;
-            right: 1.25rem;
-            display: flex;
-            gap: 0.5rem;
-        }
-
-        .nivel-card .btn-circle {
-            width: 34px;
-            height: 34px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: transparent;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            padding: 0;
-            font-size: 0.9rem;
-        }
-
-        .nivel-card .btn-edit {
-            border: 1px solid #3b82f6;
-            color: #3b82f6;
-        }
-
-        .nivel-card .btn-edit:hover {
-            background-color: #3b82f6;
-            color: #ffffff;
-        }
-
-        .nivel-card .btn-delete {
-            border: 1px solid #ef4444;
-            color: #ef4444;
-        }
-
-        .nivel-card .btn-delete:hover {
-            background-color: #ef4444;
-            color: #ffffff;
-        }
-
-        .empty-state {
-            grid-column: 1 / -1;
-            text-align: center;
-            padding: 3rem;
-            color: #64748b;
-            border: 1px dashed #e2e8f0;
-            border-radius: 0.75rem;
-            background: #ffffff;
-        }
-
-        .empty-state i {
-            font-size: 2.4rem;
-            color: #94a3b8;
-            display: block;
-            margin-bottom: 0.75rem;
-        }
-
-        .module-filter-bar {
-            background: #ffffff;
-        }
-
-        .modal-content {
-            border-radius: 18px;
-        }
-
-        @media (max-width: 768px) {
-            .niveles-grid {
-                grid-template-columns: 1fr;
-                padding: 1rem;
-            }
-        }
-    </style>
-
-    <div class="card card-parroquia module-card border-0 shadow-sm">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div>
-                <h5 class="fw-bold mb-0 module-title">Niveles</h5>
-                <small class="text-muted">Administración de niveles de catequesis.</small>
-            </div>
-
-            @if(auth()->check() && auth()->user()->role === 'secretaria')
-            <button class="btn btn-parroquia rounded-pill px-4" data-bs-toggle="modal" data-bs-target="#modalCrear">
-                <i class="bi bi-plus-lg me-1"></i> Nuevo nivel
-            </button>
-            @endif
-        </div>
-
-        <div class="card-body border-bottom module-filter-bar">
-            <form method="GET" action="{{ route(($route_prefix ?? 'secretaria.') . 'niveles.index') }}" class="row g-2 align-items-center">
-                <div class="col-md-8">
-                    <input
-                        type="text"
-                        name="search"
-                        value="{{ request('search') }}"
-                        class="form-control"
-                        placeholder="Buscar nivel..."
-                    >
-                </div>
-
-                <div class="col-md-2">
-                    <select name="per_page" class="form-select">
-                        <option value="10" {{ request('per_page') == 10 ? 'selected' : '' }}>10</option>
-                        <option value="25" {{ request('per_page', 25) == 25 ? 'selected' : '' }}>25</option>
-                        <option value="50" {{ request('per_page') == 50 ? 'selected' : '' }}>50</option>
-                        <option value="100" {{ request('per_page') == 100 ? 'selected' : '' }}>100</option>
-                    </select>
-                </div>
-
-                <div class="col-md-2 d-grid">
-                    <button class="btn btn-outline-primary">
-                        <i class="bi bi-search me-1"></i> Buscar
-                    </button>
-                </div>
-            </form>
-        </div>
-
-        <div class="niveles-grid">
-            @forelse($registros as $registro)
-                <div class="nivel-card">
-                    @if(auth()->check() && auth()->user()->role === 'secretaria')
-                    <div class="card-actions">
-                        <button
-                            type="button"
-                            class="btn-circle btn-edit"
-                            data-bs-toggle="modal"
-                            data-bs-target="#modalEditar{{ $registro->id }}"
-                            title="Editar"
-                        >
-                            <i class="bi bi-pencil-fill"></i>
-                        </button>
-
-                        <form
-                            action="{{ route('secretaria.niveles.destroy', $registro->id) }}"
-                            method="POST"
-                            class="d-inline js-delete-form"
-                            data-message="Esta acción eliminará el nivel seleccionado. Si tiene datos asociados, no se eliminará."
-                        >
-                            @csrf
-                            @method('DELETE')
-
-                            <button type="submit" class="btn-circle btn-delete" title="Eliminar">
-                                <i class="bi bi-trash-fill"></i>
-                            </button>
-                        </form>
-                    </div>
-                    @endif
-
-                    <div class="card-header-content">
-                        <h4 class="level-name">
-                            {{ $registro->nivel }}
-                        </h4>
-
-                        <span class="level-subtitle">Nivel de catequesis</span>
-                    </div>
-
-                    <div class="card-body-content">
-                        <span class="info-badge level-badge">
-                            <i class="bi bi-layers"></i>
-                            Nivel registrado
+    <div class="gu-wrap lst-wrap">
+        @if($esSecretaria)
+            <x-listado.resumen etiqueta="Resumen de niveles">
+                @foreach($resumen as $indicador)
+                    <div class="gu-stat {{ $indicador['color'] }}">
+                        <span class="gu-stat-icon">
+                            <i class="bi {{ $indicador['icono'] }}" aria-hidden="true"></i>
+                        </span>
+                        <span class="gu-stat-info">
+                            <span class="gu-stat-title">{{ $indicador['titulo'] }}</span>
+                            <strong class="gu-stat-value">
+                                {{ $indicador['valor'] === null ? '—' : number_format($indicador['valor']) }}
+                            </strong>
                         </span>
                     </div>
-                </div>
-            @empty
-                <div class="empty-state">
-                    <i class="bi bi-layers"></i>
-                    No hay niveles registrados.
-                </div>
-            @endforelse
-        </div>
+                @endforeach
+            </x-listado.resumen>
+        @endif
 
-        <div class="card-footer bg-white">
-            {{ $registros->withQueryString()->links() }}
-        </div>
-    </div>
-
-    @if(auth()->check() && auth()->user()->role === 'secretaria')
-    <div class="modal fade" id="modalCrear" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-0 shadow">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Nuevo nivel</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-
-                <form action="{{ route('secretaria.niveles.store') }}" method="POST">
-                    @csrf
-
-                    <div class="modal-body">
-                        <label class="form-label">Nivel</label>
-                        <input
-                            type="text"
-                            name="nivel"
-                            value="{{ old('nivel') }}"
-                            class="form-control"
-                            placeholder="Ej. Primer nivel"
-                            required
-                        >
-                    </div>
-
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
-                            Cancelar
-                        </button>
-
-                        <button class="btn btn-parroquia rounded-pill px-4">
-                            Guardar
-                        </button>
-                    </div>
-                </form>
+        <x-listado.filtros
+            :action="route($rutaListado)"
+            :limpiar="route($rutaListado)"
+            :insignia="$search !== '' ? 'Niveles filtrados' : 'Todos los niveles'"
+            descripcion="Encuentra niveles de catequesis por nombre y elige cuántos mostrar por página.">
+            <div class="col-12 col-md-8 col-lg-8">
+                <label for="buscar-nivel" class="form-label small fw-semibold mb-1">Buscar nivel</label>
+                <input
+                    id="buscar-nivel"
+                    name="search"
+                    type="search"
+                    maxlength="100"
+                    class="form-control"
+                    placeholder="Nombre del nivel..."
+                    value="{{ $search }}">
             </div>
-        </div>
+            <x-listado.por-pagina :valor="$perPage" />
+        </x-listado.filtros>
+
+        <x-listado.resultados
+            :titulo="$search !== '' ? 'Resultados de búsqueda' : 'Todos los niveles'"
+            :total="$registros->total()"
+            unidad="nivel"
+            unidades="niveles"
+            :ayuda="$esSecretaria ? 'Usa el botón del lápiz para editar un nivel.' : 'Consulta de solo lectura.'">
+            @if($registros->isEmpty())
+                @if($search !== '')
+                    <x-listado.vacio
+                        titulo="No encontramos niveles con ese nombre"
+                        texto="Prueba con otro término o limpia los filtros." />
+                @else
+                    <x-listado.vacio
+                        titulo="Aún no hay niveles registrados"
+                        :texto="$esSecretaria ? 'Usa «Nuevo nivel» para registrar el primero.' : 'No hay niveles disponibles para consultar.'" />
+                @endif
+            @else
+                <div class="gu-grid">
+                    @foreach($registros as $registro)
+                        <x-listado.tarjeta
+                            :titulo="$registro->nivel"
+                            subtitulo="Nivel de catequesis"
+                            data-nivel="{{ $registro->id }}">
+                            <x-slot:insignias>
+                                <x-listado.insignia tono="gu-approved" icono="bi-layers">
+                                    Nivel registrado
+                                </x-listado.insignia>
+                            </x-slot:insignias>
+
+                            @if($esSecretaria)
+                                <button
+                                    type="button"
+                                    class="gu-card-edit"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#modalEditar{{ $registro->id }}"
+                                    aria-label="Editar nivel {{ $registro->nivel }}"
+                                    title="Editar">
+                                    <i class="bi bi-pencil-fill" aria-hidden="true"></i>
+                                </button>
+                                <div class="gu-card-actions">
+                                    <form
+                                        action="{{ route('secretaria.niveles.destroy', $registro->id) }}"
+                                        method="POST"
+                                        class="js-confirm-form"
+                                        data-confirm-title="¿Eliminar el nivel?"
+                                        data-confirm-text="Se intentará eliminar el nivel {{ $registro->nivel }}. Si tiene unidades, grupos u otros datos relacionados, el sistema impedirá eliminarlo y conservará su información."
+                                        data-confirm-button="Eliminar"
+                                        data-confirm-danger="1">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">
+                                            <i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar
+                                        </button>
+                                    </form>
+                                </div>
+                            @endif
+                        </x-listado.tarjeta>
+                    @endforeach
+                </div>
+            @endif
+        </x-listado.resultados>
+
+        <div class="gu-pagination">{{ $registros->withQueryString()->links() }}</div>
+
+        @if($esSecretaria)
+            <p class="gu-note mt-3">
+                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                Los indicadores muestran totales generales antes de aplicar la búsqueda.
+                «Con grupos» cuenta niveles vinculados a asignaciones vigentes del periodo activo.
+                No se pueden eliminar niveles con información asociada; puedes corregir su nombre desde Editar.
+            </p>
+        @endif
     </div>
 
-    @foreach($registros as $registro)
-        <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1">
+    @if($esSecretaria)
+        {{-- Se conservan los mismos campos, métodos y rutas del archivo original. --}}
+        <div class="modal fade" id="modalCrear" tabindex="-1" aria-labelledby="modalCrearLabel" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content border-0 shadow">
                     <div class="modal-header">
-                        <h5 class="modal-title fw-bold">Editar nivel</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold" id="modalCrearLabel">Nuevo nivel</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                     </div>
-
-                    <form action="{{ route('secretaria.niveles.update', $registro->id) }}" method="POST">
+                    <form action="{{ route('secretaria.niveles.store') }}" method="POST">
                         @csrf
-                        @method('PUT')
-
                         <div class="modal-body">
-                            <label class="form-label">Nivel</label>
+                            <label for="crearNivel" class="form-label">Nivel</label>
                             <input
                                 type="text"
+                                id="crearNivel"
                                 name="nivel"
-                                value="{{ old('nivel', $registro->nivel) }}"
+                                value="{{ old('nivel') }}"
                                 class="form-control"
-                                required
-                            >
+                                placeholder="Ej. Primer nivel"
+                                required>
                         </div>
-
                         <div class="modal-footer">
                             <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
                                 Cancelar
                             </button>
-
-                            <button class="btn btn-parroquia rounded-pill px-4">
-                                Actualizar
-                            </button>
+                            <button type="submit" class="btn btn-parroquia rounded-pill px-4">Guardar</button>
                         </div>
                     </form>
                 </div>
             </div>
         </div>
-    @endforeach
+
+        @foreach($registros as $registro)
+            <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1"
+                 aria-labelledby="modalEditarLabel{{ $registro->id }}" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content border-0 shadow">
+                        <div class="modal-header">
+                            <h5 class="modal-title fw-bold" id="modalEditarLabel{{ $registro->id }}">Editar nivel</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                        </div>
+                        <form action="{{ route('secretaria.niveles.update', $registro->id) }}" method="POST">
+                            @csrf
+                            @method('PUT')
+                            <div class="modal-body">
+                                <label class="form-label" for="edit{{ $registro->id }}Nivel">Nivel</label>
+                                <input
+                                    type="text"
+                                    id="edit{{ $registro->id }}Nivel"
+                                    name="nivel"
+                                    value="{{ old('nivel', $registro->nivel) }}"
+                                    class="form-control"
+                                    required>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
+                                    Cancelar
+                                </button>
+                                <button type="submit" class="btn btn-parroquia rounded-pill px-4">Actualizar</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        @endforeach
+
+        <x-listado.confirmaciones />
     @endif
 @endsection

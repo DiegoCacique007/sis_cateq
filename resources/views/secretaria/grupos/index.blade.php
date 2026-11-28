@@ -1,336 +1,299 @@
-@extends($layout_role ?? 'layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
+
+@php
+    $esSecretaria = auth()->check() && auth()->user()->role === 'secretaria';
+    $rutaListado = ($route_prefix ?? 'secretaria.').'grupos.index';
+@endphp
 
 @section('title', 'Grupos - Secretaría')
-@section('header_title', 'Gestión de Grupos')
+@section('header_title', 'Grupos')
+@section('header_subtitle', 'Registro, búsqueda y administración de los grupos de catequesis.')
+
+@section('header_actions')
+    @if($esSecretaria)
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCrear">
+            <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo grupo
+        </button>
+    @endif
+@endsection
 
 @section('content')
-    <style>
-        .grupos-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            gap: 1.5rem;
-            padding: 1.5rem;
-        }
+    @php
+        // Se mantienen los filtros del controlador actual, sin alterar la consulta paginada.
+        $search = request()->query('search', '');
+        $search = is_string($search) ? trim($search) : '';
+        $perPageSolicitado = request()->query('per_page', 25);
+        $perPage = in_array((int) (is_scalar($perPageSolicitado) ? $perPageSolicitado : 25), [10, 25, 50, 100], true)
+            ? (int) $perPageSolicitado : 25;
+        $periodoActivoId = session('periodo_activo_id');
+        $resumen = [];
+        $gruposConAsignacionEnPagina = [];
+        $inscripcionesPorGrupo = [];
 
-        .grupo-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 0.75rem;
-            padding: 1.25rem;
-            position: relative;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-            transition: all 0.3s ease;
-            font-family: 'Inter', 'Segoe UI', 'Roboto', sans-serif;
-            display: flex;
-            flex-direction: column;
-            min-height: 145px;
-        }
+        // Estadísticas reales de grupos: no exponen datos personales ni añaden permisos.
+        // Solo se consultan para Secretaría, que ya administra este catálogo.
+        if ($esSecretaria) {
+            $gruposBase = \Illuminate\Support\Facades\DB::table('grupos')
+                ->whereNull('grupos.deleted_at');
+            $totalGrupos = (clone $gruposBase)->count();
 
-        .grupo-card:hover {
-            transform: translateY(-4px);
-            box-shadow:
-                0 10px 15px -3px rgba(30, 58, 138, 0.10),
-                0 4px 6px -2px rgba(30, 58, 138, 0.05);
-        }
+            $gruposConAsignacion = $periodoActivoId
+                ? (clone $gruposBase)->whereExists(function ($query) use ($periodoActivoId) {
+                    $query->selectRaw('1')
+                        ->from('asigna_grupo')
+                        ->whereColumn('asigna_grupo.grupo_id', 'grupos.id')
+                        ->where('asigna_grupo.periodo_id', $periodoActivoId)
+                        ->whereNull('asigna_grupo.deleted_at');
+                })->count()
+                : null;
 
-        .grupo-card .card-header-content {
-            margin-bottom: 1rem;
-            padding-right: 4.5rem;
-        }
+            $gruposConInscritos = $periodoActivoId
+                ? (clone $gruposBase)->whereExists(function ($query) use ($periodoActivoId) {
+                    $query->selectRaw('1')
+                        ->from('inscripciones')
+                        ->whereColumn('inscripciones.grupo_id', 'grupos.id')
+                        ->where('inscripciones.periodo_id', $periodoActivoId)
+                        ->whereNull('inscripciones.deleted_at');
+                })->count()
+                : null;
 
-        .grupo-card .group-name {
-            color: #1e3a8a;
-            font-weight: 700;
-            font-size: 1.08rem;
-            margin: 0 0 0.25rem 0;
-            line-height: 1.25;
-        }
+            $resumen = [
+                ['titulo' => 'Todos los grupos', 'valor' => $totalGrupos, 'icono' => 'bi-collection-fill', 'color' => 'gu-blue'],
+                ['titulo' => 'Con asignación en el periodo', 'valor' => $gruposConAsignacion, 'icono' => 'bi-person-check-fill', 'color' => 'gu-green'],
+                ['titulo' => 'Sin asignación en el periodo', 'valor' => $gruposConAsignacion === null ? null : max(0, $totalGrupos - $gruposConAsignacion), 'icono' => 'bi-person-dash-fill', 'color' => 'gu-orange'],
+                ['titulo' => 'Con alumnos inscritos en el periodo', 'valor' => $gruposConInscritos, 'icono' => 'bi-people-fill', 'color' => 'gu-red'],
+            ];
 
-        .grupo-card .group-subtitle {
-            color: #64748b;
-            font-weight: 400;
-            font-size: 0.875rem;
-            display: block;
-        }
+            // Información por grupo de la página actual, sin consultas por alumno.
+            if ($periodoActivoId) {
+                $idsEnPagina = $registros->getCollection()->pluck('id')->all();
+                if ($idsEnPagina !== []) {
+                    $gruposConAsignacionEnPagina = \Illuminate\Support\Facades\DB::table('asigna_grupo')
+                        ->whereIn('grupo_id', $idsEnPagina)
+                        ->where('periodo_id', $periodoActivoId)
+                        ->whereNull('deleted_at')
+                        ->distinct()
+                        ->pluck('grupo_id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all();
 
-        .grupo-card .card-body-content {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-top: auto;
-        }
-
-        .grupo-card .info-badge {
-            background-color: #f0f9ff;
-            color: #0284c7;
-            border: 1px solid #0284c7;
-            border-radius: 9999px;
-            padding: 0.25rem 0.75rem;
-            font-size: 0.85rem;
-            font-weight: 400;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-        }
-
-        .grupo-card .group-badge {
-            background-color: #eef2ff;
-            color: #2563eb;
-            border: 1px solid #3b82f6;
-        }
-
-        .grupo-card .card-actions {
-            position: absolute;
-            top: 1.25rem;
-            right: 1.25rem;
-            display: flex;
-            gap: 0.5rem;
-        }
-
-        .grupo-card .btn-circle {
-            width: 34px;
-            height: 34px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: transparent;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            padding: 0;
-            font-size: 0.9rem;
-        }
-
-        .grupo-card .btn-edit {
-            border: 1px solid #3b82f6;
-            color: #3b82f6;
-        }
-
-        .grupo-card .btn-edit:hover {
-            background-color: #3b82f6;
-            color: #ffffff;
-        }
-
-        .grupo-card .btn-delete {
-            border: 1px solid #ef4444;
-            color: #ef4444;
-        }
-
-        .grupo-card .btn-delete:hover {
-            background-color: #ef4444;
-            color: #ffffff;
-        }
-
-        .empty-state {
-            grid-column: 1 / -1;
-            text-align: center;
-            padding: 3rem;
-            color: #64748b;
-            border: 1px dashed #e2e8f0;
-            border-radius: 0.75rem;
-            background: #ffffff;
-        }
-
-        .empty-state i {
-            font-size: 2.4rem;
-            color: #94a3b8;
-            display: block;
-            margin-bottom: 0.75rem;
-        }
-
-        .module-filter-bar {
-            background: #ffffff;
-        }
-
-        .modal-content {
-            border-radius: 18px;
-        }
-
-        @media (max-width: 768px) {
-            .grupos-grid {
-                grid-template-columns: 1fr;
-                padding: 1rem;
+                    $inscripcionesPorGrupo = \Illuminate\Support\Facades\DB::table('inscripciones')
+                        ->whereIn('grupo_id', $idsEnPagina)
+                        ->where('periodo_id', $periodoActivoId)
+                        ->whereNull('deleted_at')
+                        ->select('grupo_id', \Illuminate\Support\Facades\DB::raw('COUNT(*) as total'))
+                        ->groupBy('grupo_id')
+                        ->pluck('total', 'grupo_id')
+                        ->all();
+                }
             }
         }
-    </style>
+    @endphp
 
-    <div class="card card-parroquia module-card border-0 shadow-sm">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div>
-                <h5 class="fw-bold mb-0 module-title">Grupos</h5>
-                <small class="text-muted">Administración de grupos disponibles para catequesis.</small>
-            </div>
-
-            @if(auth()->check() && auth()->user()->role === 'secretaria')
-            <button class="btn btn-parroquia rounded-pill px-4" data-bs-toggle="modal" data-bs-target="#modalCrear">
-                <i class="bi bi-plus-lg me-1"></i> Nuevo grupo
-            </button>
-            @endif
-        </div>
-
-        <div class="card-body border-bottom module-filter-bar">
-            <form method="GET" action="{{ route(($route_prefix ?? 'secretaria.') . 'grupos.index') }}" class="row g-2 align-items-center">
-                <div class="col-md-8">
-                    <input
-                        type="text"
-                        name="search"
-                        value="{{ request('search') }}"
-                        class="form-control"
-                        placeholder="Buscar grupo..."
-                    >
-                </div>
-
-                <div class="col-md-2">
-                    <select name="per_page" class="form-select">
-                        <option value="10" {{ request('per_page') == 10 ? 'selected' : '' }}>10</option>
-                        <option value="25" {{ request('per_page', 25) == 25 ? 'selected' : '' }}>25</option>
-                        <option value="50" {{ request('per_page') == 50 ? 'selected' : '' }}>50</option>
-                        <option value="100" {{ request('per_page') == 100 ? 'selected' : '' }}>100</option>
-                    </select>
-                </div>
-
-                <div class="col-md-2 d-grid">
-                    <button class="btn btn-outline-primary">
-                        <i class="bi bi-search me-1"></i> Buscar
-                    </button>
-                </div>
-            </form>
-        </div>
-
-        <div class="grupos-grid">
-            @forelse($registros as $registro)
-                <div class="grupo-card">
-                    @if(auth()->check() && auth()->user()->role === 'secretaria')
-                    <div class="card-actions">
-                        <button
-                            type="button"
-                            class="btn-circle btn-edit"
-                            data-bs-toggle="modal"
-                            data-bs-target="#modalEditar{{ $registro->id }}"
-                            title="Editar"
-                        >
-                            <i class="bi bi-pencil-fill"></i>
-                        </button>
-
-                        <form
-                            action="{{ route('secretaria.grupos.destroy', $registro->id) }}"
-                            method="POST"
-                            class="d-inline js-delete-form"
-                            data-message="Esta acción eliminará el grupo seleccionado. Si tiene datos asociados, no se eliminará."
-                        >
-                            @csrf
-                            @method('DELETE')
-
-                            <button type="submit" class="btn-circle btn-delete" title="Eliminar">
-                                <i class="bi bi-trash-fill"></i>
-                            </button>
-                        </form>
-                    </div>
-                    @endif
-
-                    <div class="card-header-content">
-                        <h4 class="group-name">
-                            {{ $registro->nombre }}
-                        </h4>
-
-                        <span class="group-subtitle">Grupo disponible</span>
-                    </div>
-
-                    <div class="card-body-content">
-                        <span class="info-badge group-badge">
-                            <i class="bi bi-collection"></i>
-                            Grupo
+    <div class="gu-wrap lst-wrap">
+        @if($esSecretaria)
+            <x-listado.resumen etiqueta="Resumen de grupos">
+                @foreach($resumen as $indicador)
+                    <div class="gu-stat {{ $indicador['color'] }}">
+                        <span class="gu-stat-icon">
+                            <i class="bi {{ $indicador['icono'] }}" aria-hidden="true"></i>
+                        </span>
+                        <span class="gu-stat-info">
+                            <span class="gu-stat-title">{{ $indicador['titulo'] }}</span>
+                            <strong class="gu-stat-value">
+                                {{ $indicador['valor'] === null ? '—' : number_format($indicador['valor']) }}
+                            </strong>
                         </span>
                     </div>
-                </div>
-            @empty
-                <div class="empty-state">
-                    <i class="bi bi-collection"></i>
-                    No hay grupos registrados.
-                </div>
-            @endforelse
-        </div>
+                @endforeach
+            </x-listado.resumen>
+        @endif
 
-        <div class="card-footer bg-white">
-            {{ $registros->withQueryString()->links() }}
-        </div>
-    </div>
-
-    @if(auth()->check() && auth()->user()->role === 'secretaria')
-    <div class="modal fade" id="modalCrear" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-0 shadow">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Nuevo grupo</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-
-                <form action="{{ route('secretaria.grupos.store') }}" method="POST">
-                    @csrf
-
-                    <div class="modal-body">
-                        <label class="form-label">Grupo</label>
-                        <input
-                            type="text"
-                            name="nombre"
-                            value="{{ old('nombre') }}"
-                            class="form-control"
-                            placeholder="Ej. Grupo A"
-                            required
-                        >
-                    </div>
-
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
-                            Cancelar
-                        </button>
-
-                        <button class="btn btn-parroquia rounded-pill px-4">
-                            Guardar
-                        </button>
-                    </div>
-                </form>
+        <x-listado.filtros
+            :action="route($rutaListado)"
+            :limpiar="route($rutaListado)"
+            :insignia="$search !== '' ? 'Grupos filtrados' : 'Todos los grupos'"
+            descripcion="Busca grupos por nombre y elige cuántos mostrar por página.">
+            <div class="col-12 col-md-8 col-lg-8">
+                <label for="buscar-grupo" class="form-label small fw-semibold mb-1">Buscar grupo</label>
+                <input
+                    id="buscar-grupo"
+                    name="search"
+                    type="search"
+                    maxlength="100"
+                    class="form-control"
+                    placeholder="Nombre del grupo..."
+                    value="{{ $search }}">
             </div>
-        </div>
+            <x-listado.por-pagina :valor="$perPage" />
+        </x-listado.filtros>
+
+        <x-listado.resultados
+            :titulo="$search !== '' ? 'Resultados de búsqueda' : 'Todos los grupos'"
+            :total="$registros->total()"
+            unidad="grupo"
+            unidades="grupos"
+            :ayuda="$esSecretaria ? 'Usa el botón del lápiz para editar un grupo.' : 'Consulta de solo lectura.'">
+            @if($registros->isEmpty())
+                @if($search !== '')
+                    <x-listado.vacio
+                        titulo="No encontramos grupos con ese nombre"
+                        texto="Prueba con otro término o limpia los filtros." />
+                @else
+                    <x-listado.vacio
+                        titulo="Aún no hay grupos registrados"
+                        :texto="$esSecretaria ? 'Usa «Nuevo grupo» para registrar el primero.' : 'No hay grupos disponibles para consultar.'" />
+                @endif
+            @else
+                <div class="gu-grid">
+                    @foreach($registros as $registro)
+                        @php
+                            $asignadoEnPeriodo = $periodoActivoId
+                                && in_array((int) $registro->id, $gruposConAsignacionEnPagina, true);
+                        @endphp
+                        <x-listado.tarjeta
+                            :titulo="$registro->nombre"
+                            subtitulo="Grupo de catequesis"
+                            data-grupo="{{ $registro->id }}">
+                            <x-slot:insignias>
+                                <x-listado.insignia icono="bi-collection">
+                                    Grupo registrado
+                                </x-listado.insignia>
+                                @if($esSecretaria && $periodoActivoId)
+                                    @if($asignadoEnPeriodo)
+                                        <x-listado.insignia tono="gu-approved" icono="bi-check-circle">
+                                            Con asignación
+                                        </x-listado.insignia>
+                                    @else
+                                        <x-listado.insignia tono="gu-pending" icono="bi-clock">
+                                            Sin asignación
+                                        </x-listado.insignia>
+                                    @endif
+                                @endif
+                            </x-slot:insignias>
+
+                            @if($esSecretaria && $periodoActivoId)
+                                <x-slot:datos>
+                                    <x-listado.dato icono="bi-people">
+                                        Alumnos inscritos en el periodo:
+                                        <strong>{{ number_format($inscripcionesPorGrupo[$registro->id] ?? 0) }}</strong>
+                                    </x-listado.dato>
+                                </x-slot:datos>
+                            @endif
+
+                            @if($esSecretaria)
+                                <button
+                                    type="button"
+                                    class="gu-card-edit"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#modalEditar{{ $registro->id }}"
+                                    aria-label="Editar grupo {{ $registro->nombre }}"
+                                    title="Editar">
+                                    <i class="bi bi-pencil-fill" aria-hidden="true"></i>
+                                </button>
+                                <div class="gu-card-actions">
+                                    <form
+                                        action="{{ route('secretaria.grupos.destroy', $registro->id) }}"
+                                        method="POST"
+                                        class="js-confirm-form"
+                                        data-confirm-title="¿Eliminar el grupo?"
+                                        data-confirm-text="Se intentará eliminar el grupo {{ $registro->nombre }}. Si tiene alumnos, asignaciones u otros datos relacionados, el sistema impedirá eliminarlo. Puedes corregir su nombre desde Editar."
+                                        data-confirm-button="Eliminar"
+                                        data-confirm-danger="1">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">
+                                            <i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar
+                                        </button>
+                                    </form>
+                                </div>
+                            @endif
+                        </x-listado.tarjeta>
+                    @endforeach
+                </div>
+            @endif
+        </x-listado.resultados>
+
+        <div class="gu-pagination">{{ $registros->withQueryString()->links() }}</div>
+
+        @if($esSecretaria)
+            <p class="gu-note mt-3">
+                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                Los indicadores muestran totales generales antes de aplicar la búsqueda.
+                «Con asignación» indica que existe al menos una asignación registrada para el periodo activo;
+                no garantiza que el grupo esté listo para evaluaciones.
+                No se pueden eliminar grupos con datos asociados; puedes corregir su nombre desde Editar.
+            </p>
+        @endif
     </div>
 
-    @foreach($registros as $registro)
-        <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1">
+    @if($esSecretaria)
+        {{-- Se mantienen los campos, métodos HTTP y rutas originales. --}}
+        <div class="modal fade" id="modalCrear" tabindex="-1" aria-labelledby="modalCrearLabel" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content border-0 shadow">
                     <div class="modal-header">
-                        <h5 class="modal-title fw-bold">Editar grupo</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold" id="modalCrearLabel">Nuevo grupo</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                     </div>
-
-                    <form action="{{ route('secretaria.grupos.update', $registro->id) }}" method="POST">
+                    <form action="{{ route('secretaria.grupos.store') }}" method="POST">
                         @csrf
-                        @method('PUT')
-
                         <div class="modal-body">
-                            <label class="form-label">Grupo</label>
+                            <label class="form-label" for="crearGrupo">Grupo</label>
                             <input
                                 type="text"
+                                id="crearGrupo"
                                 name="nombre"
-                                value="{{ old('nombre', $registro->nombre) }}"
+                                value="{{ old('nombre') }}"
                                 class="form-control"
-                                required
-                            >
+                                placeholder="Ej. Grupo A"
+                                required>
                         </div>
-
                         <div class="modal-footer">
                             <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
                                 Cancelar
                             </button>
-
-                            <button class="btn btn-parroquia rounded-pill px-4">
-                                Actualizar
-                            </button>
+                            <button type="submit" class="btn btn-parroquia rounded-pill px-4">Guardar</button>
                         </div>
                     </form>
                 </div>
             </div>
         </div>
-    @endforeach
+
+        @foreach($registros as $registro)
+            <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1"
+                 aria-labelledby="modalEditarLabel{{ $registro->id }}" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content border-0 shadow">
+                        <div class="modal-header">
+                            <h5 class="modal-title fw-bold" id="modalEditarLabel{{ $registro->id }}">Editar grupo</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                        </div>
+                        <form action="{{ route('secretaria.grupos.update', $registro->id) }}" method="POST">
+                            @csrf
+                            @method('PUT')
+                            <div class="modal-body">
+                                <label class="form-label" for="edit{{ $registro->id }}Grupo">Grupo</label>
+                                <input
+                                    type="text"
+                                    id="edit{{ $registro->id }}Grupo"
+                                    name="nombre"
+                                    value="{{ old('nombre', $registro->nombre) }}"
+                                    class="form-control"
+                                    required>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
+                                    Cancelar
+                                </button>
+                                <button type="submit" class="btn btn-parroquia rounded-pill px-4">Actualizar</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        @endforeach
+
+        <x-listado.confirmaciones />
     @endif
 @endsection

@@ -1,370 +1,227 @@
-@extends('layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
+
+@php
+    $esSecretaria = auth()->check() && auth()->user()->role === 'secretaria';
+    $rutaListado = 'secretaria.rubros.index';
+@endphp
 
 @section('title', 'Rubros - Secretaría')
-@section('header_title', 'Gestión de Rubros')
+@section('header_title', 'Rubros')
+@section('header_subtitle', 'Registro, búsqueda y administración de criterios de evaluación.')
+
+@section('header_actions')
+    @if($esSecretaria)
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCrear">
+            <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo rubro
+        </button>
+    @endif
+@endsection
 
 @section('content')
-    <style>
-        .rubros-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            gap: 1.5rem;
-            padding: 1.5rem;
+    @php
+        // Los filtros y la paginación siguen siendo los del controlador actual.
+        $busquedaEntrada = request()->query('search', '');
+        $search = is_string($busquedaEntrada) ? trim($busquedaEntrada) : '';
+        $perPageEntrada = request()->query('per_page', 25);
+        $perPage = is_scalar($perPageEntrada) && in_array((int) $perPageEntrada, [10, 25, 50, 100], true)
+            ? (int) $perPageEntrada : 25;
+        $periodoActivoId = session('periodo_activo_id');
+        $resumen = [];
+
+        // Resumen general: no depende de los filtros ni de la página actual.
+        if ($esSecretaria) {
+            $rubrosBase = \Illuminate\Support\Facades\DB::table('rubros')
+                ->whereNull('rubros.deleted_at');
+
+            $totalRubros = (clone $rubrosBase)->count();
+            $valorAcumulado = (float) (clone $rubrosBase)->sum('valor');
+
+            // Solo contar rubros, no filas de evaluaciones, para evitar duplicados.
+            $rubrosConEvaluaciones = $periodoActivoId
+                ? (clone $rubrosBase)->whereExists(function ($consulta) use ($periodoActivoId) {
+                    $consulta->selectRaw('1')
+                        ->from('evaluaciones')
+                        ->whereColumn('evaluaciones.rubro_id', 'rubros.id')
+                        ->where('evaluaciones.periodo_id', $periodoActivoId)
+                        ->whereNull('evaluaciones.deleted_at');
+                })->count()
+                : null;
+
+            $resumen = [
+                ['titulo' => 'Todos los rubros', 'valor' => number_format($totalRubros), 'icono' => 'bi-ui-checks-grid', 'color' => 'gu-blue'],
+                ['titulo' => 'Suma de valores', 'valor' => number_format($valorAcumulado, 2), 'icono' => 'bi-percent', 'color' => 'gu-green'],
+                ['titulo' => 'Con evaluaciones en el periodo', 'valor' => $rubrosConEvaluaciones === null ? '—' : number_format($rubrosConEvaluaciones), 'icono' => 'bi-clipboard-check-fill', 'color' => 'gu-orange'],
+                ['titulo' => 'Sin evaluaciones en el periodo', 'valor' => $rubrosConEvaluaciones === null ? '—' : number_format(max(0, $totalRubros - $rubrosConEvaluaciones)), 'icono' => 'bi-clipboard-x', 'color' => 'gu-red'],
+            ];
         }
+    @endphp
 
-        .rubro-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 0.75rem;
-            padding: 1.25rem;
-            position: relative;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-            transition: all 0.3s ease;
-            font-family: 'Inter', 'Segoe UI', 'Roboto', sans-serif;
-            display: flex;
-            flex-direction: column;
-            min-height: 155px;
-        }
-
-        .rubro-card:hover {
-            transform: translateY(-4px);
-            box-shadow:
-                0 10px 15px -3px rgba(30, 58, 138, 0.10),
-                0 4px 6px -2px rgba(30, 58, 138, 0.05);
-        }
-
-        .rubro-card .card-header-content {
-            margin-bottom: 1rem;
-            padding-right: 4.5rem;
-        }
-
-        .rubro-card .rubro-name {
-            color: #1e3a8a;
-            font-weight: 700;
-            font-size: 1.08rem;
-            margin: 0 0 0.25rem 0;
-            line-height: 1.25;
-        }
-
-        .rubro-card .rubro-subtitle {
-            color: #64748b;
-            font-weight: 400;
-            font-size: 0.875rem;
-            display: block;
-        }
-
-        .rubro-card .card-body-content {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-top: auto;
-        }
-
-        .rubro-card .info-badge {
-            border-radius: 9999px;
-            padding: 0.25rem 0.75rem;
-            font-size: 0.85rem;
-            font-weight: 400;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-        }
-
-        .rubro-card .criteria-badge {
-            background-color: #eef2ff;
-            color: #2563eb;
-            border: 1px solid #3b82f6;
-        }
-
-        .rubro-card .value-badge {
-            background-color: #ecfdf5;
-            color: #059669;
-            border: 1px solid #10b981;
-        }
-
-        .rubro-card .card-actions {
-            position: absolute;
-            top: 1.25rem;
-            right: 1.25rem;
-            display: flex;
-            gap: 0.5rem;
-        }
-
-        .rubro-card .btn-circle {
-            width: 34px;
-            height: 34px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: transparent;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            padding: 0;
-            font-size: 0.9rem;
-        }
-
-        .rubro-card .btn-edit {
-            border: 1px solid #3b82f6;
-            color: #3b82f6;
-        }
-
-        .rubro-card .btn-edit:hover {
-            background-color: #3b82f6;
-            color: #ffffff;
-        }
-
-        .rubro-card .btn-delete {
-            border: 1px solid #ef4444;
-            color: #ef4444;
-        }
-
-        .rubro-card .btn-delete:hover {
-            background-color: #ef4444;
-            color: #ffffff;
-        }
-
-        .empty-state {
-            grid-column: 1 / -1;
-            text-align: center;
-            padding: 3rem;
-            color: #64748b;
-            border: 1px dashed #e2e8f0;
-            border-radius: 0.75rem;
-            background: #ffffff;
-        }
-
-        .empty-state i {
-            font-size: 2.4rem;
-            color: #94a3b8;
-            display: block;
-            margin-bottom: 0.75rem;
-        }
-
-        .module-filter-bar {
-            background: #ffffff;
-        }
-
-        .modal-content {
-            border-radius: 18px;
-        }
-
-        @media (max-width: 768px) {
-            .rubros-grid {
-                grid-template-columns: 1fr;
-                padding: 1rem;
-            }
-        }
-    </style>
-
-    <div class="card card-parroquia module-card border-0 shadow-sm">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div>
-                <h5 class="fw-bold mb-0 module-title">Rubros</h5>
-                <small class="text-muted">Administración de criterios de evaluación.</small>
-            </div>
-
-            <button class="btn btn-parroquia rounded-pill px-4" data-bs-toggle="modal" data-bs-target="#modalCrear">
-                <i class="bi bi-plus-lg me-1"></i> Nuevo rubro
-            </button>
-        </div>
-
-        <div class="card-body border-bottom module-filter-bar">
-            <form method="GET" action="{{ route('secretaria.rubros.index') }}" class="row g-2 align-items-center">
-                <div class="col-md-8">
-                    <input
-                        type="text"
-                        name="search"
-                        value="{{ request('search') }}"
-                        class="form-control"
-                        placeholder="Buscar rubro o valor..."
-                    >
-                </div>
-
-                <div class="col-md-2">
-                    <select name="per_page" class="form-select">
-                        <option value="10" {{ request('per_page') == 10 ? 'selected' : '' }}>10</option>
-                        <option value="25" {{ request('per_page', 25) == 25 ? 'selected' : '' }}>25</option>
-                        <option value="50" {{ request('per_page') == 50 ? 'selected' : '' }}>50</option>
-                        <option value="100" {{ request('per_page') == 100 ? 'selected' : '' }}>100</option>
-                    </select>
-                </div>
-
-                <div class="col-md-2 d-grid">
-                    <button class="btn btn-outline-primary">
-                        <i class="bi bi-search me-1"></i> Buscar
-                    </button>
-                </div>
-            </form>
-        </div>
-
-        <div class="rubros-grid">
-            @forelse($registros as $registro)
-                <div class="rubro-card">
-                    <div class="card-actions">
-                        <button
-                            type="button"
-                            class="btn-circle btn-edit"
-                            data-bs-toggle="modal"
-                            data-bs-target="#modalEditar{{ $registro->id }}"
-                            title="Editar"
-                        >
-                            <i class="bi bi-pencil-fill"></i>
-                        </button>
-
-                        <form
-                            action="{{ route('secretaria.rubros.destroy', $registro->id) }}"
-                            method="POST"
-                            class="d-inline js-delete-form"
-                            data-message="Esta acción eliminará el rubro seleccionado. Si tiene datos asociados, no se eliminará."
-                        >
-                            @csrf
-                            @method('DELETE')
-
-                            <button type="submit" class="btn-circle btn-delete" title="Eliminar">
-                                <i class="bi bi-trash-fill"></i>
-                            </button>
-                        </form>
-                    </div>
-
-                    <div class="card-header-content">
-                        <h4 class="rubro-name">
-                            {{ $registro->nombre }}
-                        </h4>
-
-                        <span class="rubro-subtitle">Criterio de evaluación</span>
-                    </div>
-
-                    <div class="card-body-content">
-                        <span class="info-badge criteria-badge">
-                            <i class="bi bi-ui-checks-grid"></i>
-                            Rubro
-                        </span>
-
-                        <span class="info-badge value-badge">
-                            <i class="bi bi-percent"></i>
-                            {{ number_format($registro->valor, 2) }}
+    <div class="gu-wrap lst-wrap">
+        @if($esSecretaria)
+            <x-listado.resumen etiqueta="Resumen de rubros">
+                @foreach($resumen as $indicador)
+                    <div class="gu-stat {{ $indicador['color'] }}">
+                        <span class="gu-stat-icon"><i class="bi {{ $indicador['icono'] }}" aria-hidden="true"></i></span>
+                        <span class="gu-stat-info">
+                            <span class="gu-stat-title">{{ $indicador['titulo'] }}</span>
+                            <strong class="gu-stat-value">{{ $indicador['valor'] }}</strong>
                         </span>
                     </div>
-                </div>
-            @empty
-                <div class="empty-state">
-                    <i class="bi bi-ui-checks-grid"></i>
-                    No hay rubros registrados.
-                </div>
-            @endforelse
-        </div>
+                @endforeach
+            </x-listado.resumen>
+        @endif
 
-        <div class="card-footer bg-white">
-            {{ $registros->withQueryString()->links() }}
-        </div>
-    </div>
-
-    <div class="modal fade" id="modalCrear" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-0 shadow">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Nuevo rubro</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-
-                <form action="{{ route('secretaria.rubros.store') }}" method="POST">
-                    @csrf
-
-                    <div class="modal-body row g-3">
-                        <div class="col-md-8">
-                            <label class="form-label">Nombre del rubro</label>
-                            <input
-                                type="text"
-                                name="nombre"
-                                value="{{ old('nombre') }}"
-                                class="form-control"
-                                placeholder="Ej. Examen"
-                                required
-                            >
-                        </div>
-
-                        <div class="col-md-4">
-                            <label class="form-label">Valor</label>
-                            <input
-                                type="number"
-                                name="valor"
-                                value="{{ old('valor') }}"
-                                class="form-control"
-                                min="0"
-                                max="100"
-                                step="0.01"
-                                required
-                            >
-                        </div>
-                    </div>
-
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
-                            Cancelar
-                        </button>
-
-                        <button class="btn btn-parroquia rounded-pill px-4">
-                            Guardar
-                        </button>
-                    </div>
-                </form>
+        <x-listado.filtros
+            :action="route($rutaListado)"
+            :limpiar="route($rutaListado)"
+            :insignia="$search !== '' ? 'Rubros filtrados' : 'Todos los rubros'"
+            descripcion="Busca un criterio por nombre o valor y elige cuántos registros mostrar por página.">
+            <div class="col-12 col-md-8 col-lg-8">
+                <label for="buscar-rubro" class="form-label small fw-semibold mb-1">Buscar rubro</label>
+                <input id="buscar-rubro" type="search" name="search" maxlength="100"
+                       class="form-control" value="{{ $search }}"
+                       placeholder="Buscar rubro o valor...">
             </div>
-        </div>
+            <x-listado.por-pagina :valor="$perPage" />
+        </x-listado.filtros>
+
+        <x-listado.resultados
+            :titulo="$search !== '' ? 'Resultados de búsqueda' : 'Todos los rubros'"
+            :total="$registros->total()"
+            unidad="rubro"
+            unidades="rubros"
+            :ayuda="$esSecretaria ? 'Usa el botón del lápiz para modificar el nombre o valor de un rubro.' : 'Consulta de solo lectura.'">
+            @if($registros->isEmpty())
+                @if($search !== '')
+                    <x-listado.vacio titulo="No encontramos rubros con esos filtros"
+                                     texto="Prueba con otro nombre o valor, o limpia la búsqueda." />
+                @else
+                    <x-listado.vacio titulo="Aún no hay rubros registrados"
+                                     :texto="$esSecretaria ? 'Usa «Nuevo rubro» para registrar el primero.' : 'No hay rubros disponibles para consultar.'" />
+                @endif
+            @else
+                <div class="gu-grid">
+                    @foreach($registros as $registro)
+                        <x-listado.tarjeta :titulo="$registro->nombre" subtitulo="Criterio de evaluación"
+                                           data-rubro="{{ $registro->id }}">
+                            <x-slot:insignias>
+                                <x-listado.insignia icono="bi-ui-checks-grid">Rubro</x-listado.insignia>
+                            </x-slot:insignias>
+                            <x-slot:datos>
+                                <x-listado.dato icono="bi-percent">
+                                    Valor: <strong>{{ number_format((float) $registro->valor, 2) }}</strong>
+                                </x-listado.dato>
+                            </x-slot:datos>
+
+                            @if($esSecretaria)
+                                <button type="button" class="gu-card-edit" data-bs-toggle="modal"
+                                        data-bs-target="#modalEditar{{ $registro->id }}"
+                                        title="Editar" aria-label="Editar el rubro {{ $registro->nombre }}">
+                                    <i class="bi bi-pencil-fill" aria-hidden="true"></i>
+                                </button>
+                                <div class="gu-card-actions">
+                                    <form action="{{ route('secretaria.rubros.destroy', $registro->id) }}"
+                                          method="POST" class="js-confirm-form"
+                                          data-confirm-title="¿Eliminar el rubro?"
+                                          data-confirm-text="Se intentará eliminar el rubro {{ $registro->nombre }}. Si tiene calificaciones u otros datos relacionados, el sistema impedirá eliminarlo. Puedes corregir sus datos desde Editar."
+                                          data-confirm-button="Eliminar" data-confirm-danger="1">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">
+                                            <i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar
+                                        </button>
+                                    </form>
+                                </div>
+                            @endif
+                        </x-listado.tarjeta>
+                    @endforeach
+                </div>
+            @endif
+        </x-listado.resultados>
+
+        <div class="gu-pagination">{{ $registros->withQueryString()->links() }}</div>
+
+        @if($esSecretaria)
+            <p class="gu-note mt-3">
+                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                Los indicadores muestran valores generales antes de aplicar filtros.
+                «Suma de valores» es la suma de los valores definidos para todos los rubros, no un promedio de alumnos.
+                Las evaluaciones se cuentan según el periodo seleccionado en la barra superior;
+                «—» indica que no hay un periodo seleccionado.
+                El sistema impide eliminar rubros con datos relacionados.
+            </p>
+        @endif
     </div>
 
-    @foreach($registros as $registro)
-        <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1">
+    @if($esSecretaria)
+        {{-- Se mantienen campos, validaciones HTML y rutas de los formularios existentes. --}}
+        <div class="modal fade" id="modalCrear" tabindex="-1" aria-labelledby="modalCrearLabel" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content border-0 shadow">
                     <div class="modal-header">
-                        <h5 class="modal-title fw-bold">Editar rubro</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold" id="modalCrearLabel">Nuevo rubro</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                     </div>
-
-                    <form action="{{ route('secretaria.rubros.update', $registro->id) }}" method="POST">
+                    <form action="{{ route('secretaria.rubros.store') }}" method="POST">
                         @csrf
-                        @method('PUT')
-
                         <div class="modal-body row g-3">
                             <div class="col-md-8">
-                                <label class="form-label">Nombre del rubro</label>
-                                <input
-                                    type="text"
-                                    name="nombre"
-                                    value="{{ old('nombre', $registro->nombre) }}"
-                                    class="form-control"
-                                    required
-                                >
+                                <label for="crearNombreRubro" class="form-label">Nombre del rubro</label>
+                                <input type="text" id="crearNombreRubro" name="nombre"
+                                       value="{{ old('nombre') }}" class="form-control"
+                                       placeholder="Ej. Examen" required>
                             </div>
-
                             <div class="col-md-4">
-                                <label class="form-label">Valor</label>
-                                <input
-                                    type="number"
-                                    name="valor"
-                                    value="{{ old('valor', $registro->valor) }}"
-                                    class="form-control"
-                                    min="0"
-                                    max="100"
-                                    step="0.01"
-                                    required
-                                >
+                                <label for="crearValorRubro" class="form-label">Valor</label>
+                                <input type="number" id="crearValorRubro" name="valor"
+                                       value="{{ old('valor') }}" class="form-control"
+                                       min="0" max="100" step="0.01" required>
                             </div>
                         </div>
-
                         <div class="modal-footer">
-                            <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
-                                Cancelar
-                            </button>
-
-                            <button class="btn btn-parroquia rounded-pill px-4">
-                                Actualizar
-                            </button>
+                            <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
+                            <button type="submit" class="btn btn-parroquia rounded-pill px-4">Guardar</button>
                         </div>
                     </form>
                 </div>
             </div>
         </div>
-    @endforeach
+
+        @foreach($registros as $registro)
+            <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1"
+                 aria-labelledby="modalEditarLabel{{ $registro->id }}" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content border-0 shadow">
+                        <div class="modal-header">
+                            <h5 class="modal-title fw-bold" id="modalEditarLabel{{ $registro->id }}">Editar rubro</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                        </div>
+                        <form action="{{ route('secretaria.rubros.update', $registro->id) }}" method="POST">
+                            @csrf
+                            @method('PUT')
+                            <div class="modal-body row g-3">
+                                <div class="col-md-8">
+                                    <label for="editNombreRubro{{ $registro->id }}" class="form-label">Nombre del rubro</label>
+                                    <input type="text" id="editNombreRubro{{ $registro->id }}" name="nombre"
+                                           value="{{ old('nombre', $registro->nombre) }}" class="form-control" required>
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="editValorRubro{{ $registro->id }}" class="form-label">Valor</label>
+                                    <input type="number" id="editValorRubro{{ $registro->id }}" name="valor"
+                                           value="{{ old('valor', $registro->valor) }}" class="form-control"
+                                           min="0" max="100" step="0.01" required>
+                                </div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
+                                <button type="submit" class="btn btn-parroquia rounded-pill px-4">Actualizar</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        @endforeach
+
+        <x-listado.confirmaciones />
+    @endif
 @endsection

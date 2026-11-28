@@ -1,61 +1,242 @@
-@extends($layout_role ?? 'layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
 
-@section('title', 'Mi perfil')
-@section('header_title', 'Mi perfil')
-@section('header_subtitle', 'Tu información personal y la seguridad de tu cuenta')
+@section('title', 'Mi perfil | La Asunción de María')
 
-@section('content')
-    @php
-        $usuario = auth()->user();
-        $rol = $usuario->operationalRole();
-        $esCoordinador = $rol === \App\Enums\UserRole::CoordinadorComunidades;
-        $estado = (string) ($usuario->status ?? '');
-        $estados = [
-            'aprobado' => ['Aprobada', 'success', 'bi-check-circle-fill'],
-            'pendiente' => ['Pendiente', 'warning', 'bi-clock-fill'],
-            'bloqueado' => ['Bloqueada', 'danger', 'bi-slash-circle-fill'],
-        ];
-        [$estadoTexto, $estadoColor, $estadoIcono] = $estados[$estado] ?? ['No disponible', 'secondary', 'bi-info-circle-fill'];
-        $inicial = mb_strtoupper(mb_substr(trim((string) $usuario->name), 0, 1)) ?: 'U';
-        $erroresClave = $errors->getBag('updatePassword');
-        $errorActual = $errors->first('current_password') ?: $erroresClave->first('current_password');
-        $errorNueva = $errors->first('password') ?: $erroresClave->first('password');
-        $errorConfirmacion = $errors->first('password_confirmation') ?: $erroresClave->first('password_confirmation');
-    @endphp
+@php
+    $usuario = auth()->user();
+    $rol = $usuario->operationalRole();
+    $esCoordinador = $rol === \App\Enums\UserRole::CoordinadorComunidades;
+    $estado = (string) ($usuario->status ?? '');
+    $estados = [
+        'aprobado' => ['Aprobada', 'success', 'bi-check-circle-fill'],
+        'pendiente' => ['Pendiente', 'warning', 'bi-clock-fill'],
+        'bloqueado' => ['Bloqueada', 'danger', 'bi-slash-circle-fill'],
+    ];
+    [$estadoTexto, $estadoColor, $estadoIcono] = $estados[$estado] ?? ['No disponible', 'secondary', 'bi-info-circle-fill'];
+    $inicial = mb_strtoupper(mb_substr(trim((string) $usuario->name), 0, 1)) ?: 'U';
+    $erroresClave = $errors->getBag('updatePassword');
+    $errorActual = $errors->first('current_password') ?: $erroresClave->first('current_password');
+    $errorNueva = $errors->first('password') ?: $erroresClave->first('password');
+    $errorConfirmacion = $errors->first('password_confirmation') ?: $erroresClave->first('password_confirmation');
+@endphp
 
+@push('styles')
     <style>
-        .perfil-page{--perfil-azul:#1167a8;--perfil-acento:#3499e7;--perfil-borde:#d9eaf8;--perfil-texto:#334155;--perfil-suave:#f0f8ff;color:var(--perfil-texto)}
-        .perfil-page .perfil-hero{position:relative;overflow:hidden;border-radius:20px;background:linear-gradient(120deg,#49a8ed,#267fc9);padding:1.75rem 2rem;color:#fff;box-shadow:0 12px 28px rgba(38,127,201,.18)}
-        .perfil-page .perfil-hero::after{content:"";position:absolute;width:210px;height:210px;right:-70px;top:-115px;border-radius:50%;border:40px solid rgba(255,255,255,.11);pointer-events:none}
-        .perfil-page .perfil-hero-eyebrow{display:inline-flex;align-items:center;gap:.45rem;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.16);padding:.4rem .8rem;border-radius:100px;font-size:.77rem;font-weight:600;letter-spacing:.02em}
-        .perfil-page .perfil-avatar{width:74px;height:74px;border-radius:20px;background:rgba(255,255,255,.95);color:var(--perfil-azul);display:flex;align-items:center;justify-content:center;font-size:2rem;font-weight:800;flex-shrink:0;box-shadow:0 7px 18px rgba(14,82,134,.18)}
-        .perfil-page .perfil-panel{height:100%;border:1px solid var(--perfil-borde);border-radius:18px;background:#fff;box-shadow:0 5px 20px rgba(38,127,201,.065);overflow:hidden}
-        .perfil-page .perfil-panel-head{display:flex;align-items:center;gap:.85rem;padding:1.4rem 1.5rem;border-bottom:1px solid #e7f2fc}
-        .perfil-page .perfil-icon{width:45px;height:45px;border-radius:13px;background:#e5f4ff;color:var(--perfil-acento);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0}
-        .perfil-page .perfil-heading{font-size:1.07rem;font-weight:800;color:var(--perfil-azul);margin:0}
-        .perfil-page .perfil-panel-body{padding:1.5rem}
-        .perfil-page .perfil-info{display:flex;align-items:flex-start;gap:.85rem;padding:.95rem 0;border-bottom:1px solid #edf5fc}
-        .perfil-page .perfil-info:first-child{padding-top:0}
-        .perfil-page .perfil-info:last-child{border:0;padding-bottom:0}
-        .perfil-page .perfil-info-icon{width:38px;height:38px;border-radius:11px;background:var(--perfil-suave);color:#4295cd;display:flex;align-items:center;justify-content:center;flex-shrink:0}
-        .perfil-page .perfil-info-label{display:block;color:#64748b;font-size:.78rem;font-weight:600;margin-bottom:.22rem}
-        .perfil-page .perfil-info-value{display:block;color:#0f172a;font-weight:650;overflow-wrap:anywhere}
-        .perfil-page .perfil-note{background:#f0f8ff;border:1px solid #d6eafb;border-radius:12px;padding:.85rem 1rem;color:#52677b;font-size:.81rem;line-height:1.5}
-        .perfil-page .perfil-form .form-label{font-size:.86rem;font-weight:700;color:#334155;margin-bottom:.5rem}
-        .perfil-page .perfil-form .form-control{border:1px solid #cddfed;border-radius:11px;min-height:46px;padding:.65rem .9rem;font-size:.93rem}
-        .perfil-page .perfil-form .form-control:focus{border-color:var(--perfil-acento);box-shadow:0 0 0 .2rem rgba(52,153,231,.14)}
-        .perfil-page .perfil-form .input-group>.form-control{border-top-right-radius:0;border-bottom-right-radius:0}
-        .perfil-page .perfil-form .input-group>.btn{border:1px solid #cddfed;border-left:0;border-radius:0 11px 11px 0;background:#f2f9ff;color:#47758f;padding:0 .85rem}
-        .perfil-page .perfil-form .input-group>.btn:hover{background:#e5f4ff;color:var(--perfil-azul)}
-        .perfil-page .perfil-form .input-group:focus-within>.btn{border-color:var(--perfil-acento)}
-        .perfil-page .perfil-save{border:0;border-radius:999px;background:linear-gradient(135deg,#49a8ed,#237bc7);color:#fff;font-weight:700;padding:.78rem 1.25rem;box-shadow:0 6px 14px rgba(38,127,201,.2);transition:transform .2s,box-shadow .2s}
-        .perfil-page .perfil-save:hover{color:#fff;transform:translateY(-2px);box-shadow:0 9px 20px rgba(38,127,201,.28)}
-        .perfil-page .perfil-state{font-size:.77rem;font-weight:700;padding:.4rem .75rem;border-radius:50rem}
-        .perfil-page .bi-key.text-primary{color:var(--perfil-acento)!important}
-        @media(max-width:575.98px){.perfil-page .perfil-hero{padding:1.35rem;border-radius:16px}.perfil-page .perfil-avatar{width:59px;height:59px;border-radius:16px;font-size:1.6rem}.perfil-page .perfil-panel-head,.perfil-page .perfil-panel-body{padding:1.1rem}.perfil-page .perfil-save{width:100%}}
-        @media(prefers-reduced-motion:reduce){.perfil-page .perfil-save{transition:none}.perfil-page .perfil-save:hover{transform:none}}
+        /* El encabezado toma el mismo fondo del sidebar del layout Metis.
+           El color de respaldo se usa solamente si no existe .admin-sidebar. */
+        .perfil-page {
+            --perfil-sidebar-bg: #1e293b;
+            --perfil-azul: #284971;
+            --perfil-azul-fuerte: #305c8f;
+            --perfil-azul-oscuro: #1e344f;
+            --perfil-fondo: #eef3f8;
+            --perfil-borde: #dce5ef;
+            --perfil-texto: #26364b;
+            --perfil-muted: #6b7989;
+            color: var(--perfil-texto);
+        }
+        .perfil-page .perfil-hero {
+            position: relative;
+            overflow: hidden;
+            border-radius: 20px;
+            background: var(--perfil-sidebar-bg);
+            padding: 1.75rem 2rem;
+            color: #fff;
+            box-shadow: 0 12px 28px rgba(20, 38, 62, .16);
+        }
+        .perfil-page .perfil-hero::after {
+            content: "";
+            position: absolute;
+            width: 210px;
+            height: 210px;
+            right: -70px;
+            top: -115px;
+            border: 40px solid rgba(255, 255, 255, .11);
+            border-radius: 50%;
+            pointer-events: none;
+        }
+        .perfil-page .perfil-hero-eyebrow {
+            display: inline-flex;
+            align-items: center;
+            gap: .45rem;
+            border: 1px solid rgba(255, 255, 255, .3);
+            background: rgba(255, 255, 255, .16);
+            padding: .4rem .8rem;
+            border-radius: 100px;
+            font-size: .77rem;
+            font-weight: 700;
+            letter-spacing: .02em;
+        }
+        .perfil-page .perfil-avatar {
+            width: 74px;
+            height: 74px;
+            border-radius: 20px;
+            background: #fff;
+            color: var(--perfil-azul-oscuro);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2rem;
+            font-weight: 800;
+            flex-shrink: 0;
+            box-shadow: 0 7px 18px rgba(20, 38, 62, .18);
+        }
+        .perfil-page .perfil-panel {
+            height: 100%;
+            border: 1px solid var(--perfil-borde);
+            border-radius: 18px;
+            background: #fff;
+            box-shadow: 0 5px 20px rgba(20, 38, 62, .06);
+            overflow: hidden;
+        }
+        .perfil-page .perfil-panel-head {
+            display: flex;
+            align-items: center;
+            gap: .85rem;
+            padding: 1.4rem 1.5rem;
+            background: linear-gradient(180deg, #fff 0%, #f8fbff 100%);
+            border-bottom: 1px solid var(--perfil-borde);
+        }
+        .perfil-page .perfil-icon {
+            width: 45px;
+            height: 45px;
+            border-radius: 13px;
+            background: var(--perfil-fondo);
+            color: var(--perfil-azul-fuerte);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.2rem;
+            flex-shrink: 0;
+        }
+        .perfil-page .perfil-heading {
+            font-size: 1.07rem;
+            font-weight: 800;
+            color: var(--perfil-azul-oscuro);
+            margin: 0;
+        }
+        .perfil-page .perfil-panel-body { padding: 1.5rem; }
+        .perfil-page .perfil-info {
+            display: flex;
+            align-items: flex-start;
+            gap: .85rem;
+            padding: .95rem 0;
+            border-bottom: 1px solid #edf1f6;
+        }
+        .perfil-page .perfil-info:first-child { padding-top: 0; }
+        .perfil-page .perfil-info:last-child { border: 0; padding-bottom: 0; }
+        .perfil-page .perfil-info-icon {
+            width: 38px;
+            height: 38px;
+            border-radius: 11px;
+            background: #eef3f8;
+            color: var(--perfil-azul-fuerte);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .perfil-page .perfil-info-label {
+            display: block;
+            color: var(--perfil-muted);
+            font-size: .78rem;
+            font-weight: 600;
+            margin-bottom: .22rem;
+        }
+        .perfil-page .perfil-info-value {
+            display: block;
+            color: #23364c;
+            font-weight: 650;
+            overflow-wrap: anywhere;
+        }
+        .perfil-page .perfil-note {
+            background: #f1f5f9;
+            border: 1px solid #d9e3ed;
+            border-radius: 12px;
+            padding: .85rem 1rem;
+            color: #516579;
+            font-size: .81rem;
+            line-height: 1.5;
+        }
+        .perfil-page .perfil-form .form-label {
+            font-size: .86rem;
+            font-weight: 700;
+            color: #334155;
+            margin-bottom: .5rem;
+        }
+        .perfil-page .perfil-form .form-control {
+            border: 1px solid #d0dce9;
+            border-radius: 11px;
+            min-height: 46px;
+            padding: .65rem .9rem;
+            font-size: .93rem;
+        }
+        .perfil-page .perfil-form .form-control:focus {
+            border-color: var(--perfil-azul);
+            box-shadow: 0 0 0 .2rem rgba(40, 73, 113, .16);
+        }
+        .perfil-page .perfil-form .form-control.is-invalid { border-color: #dc3545; }
+        .perfil-page .perfil-form .form-control.is-invalid:focus {
+            box-shadow: 0 0 0 .2rem rgba(220, 53, 69, .13);
+        }
+        .perfil-page .perfil-form .input-group > .form-control {
+            border-top-right-radius: 0;
+            border-bottom-right-radius: 0;
+        }
+        .perfil-page .perfil-form .input-group > .btn {
+            border: 1px solid #d0dce9;
+            border-left: 0;
+            border-radius: 0 11px 11px 0;
+            background: #f3f6fa;
+            color: var(--perfil-azul-oscuro);
+            padding: 0 .85rem;
+        }
+        .perfil-page .perfil-form .input-group > .btn:hover { background: #e7eef6; }
+        .perfil-page .perfil-form .input-group:focus-within > .btn {
+            border-color: var(--perfil-azul);
+        }
+        .perfil-page .perfil-save {
+            border: 0;
+            border-radius: 999px;
+            background: var(--perfil-sidebar-bg);
+            color: #fff;
+            font-weight: 700;
+            padding: .78rem 1.25rem;
+            box-shadow: 0 6px 14px rgba(20, 38, 62, .20);
+            transition: transform .2s, box-shadow .2s;
+        }
+        .perfil-page .perfil-save:hover {
+            color: #fff;
+            transform: translateY(-2px);
+            box-shadow: 0 9px 20px rgba(20, 38, 62, .28);
+        }
+        .perfil-page .perfil-state {
+            font-size: .77rem;
+            font-weight: 700;
+            padding: .4rem .75rem;
+            border-radius: 50rem;
+        }
+        .perfil-page .bi-key.text-primary { color: var(--perfil-azul-fuerte) !important; }
+        .perfil-page .perfil-form .btn:focus-visible,
+        .perfil-page .perfil-save:focus-visible {
+            outline: 3px solid var(--perfil-azul-fuerte);
+            outline-offset: 2px;
+        }
+        @media (max-width: 575.98px) {
+            .perfil-page .perfil-hero { padding: 1.35rem; border-radius: 16px; }
+            .perfil-page .perfil-avatar { width: 59px; height: 59px; border-radius: 16px; font-size: 1.6rem; }
+            .perfil-page .perfil-panel-head, .perfil-page .perfil-panel-body { padding: 1.1rem; }
+            .perfil-page .perfil-save { width: 100%; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .perfil-page .perfil-save { transition: none; }
+            .perfil-page .perfil-save:hover { transform: none; }
+        }
     </style>
+@endpush
 
+{{-- El layout compartido renderiza este encabezado en lugar del título duplicado. --}}
+@section('page_header')
     <div class="perfil-page">
         <div class="perfil-hero mb-4">
             <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-3 position-relative" style="z-index:1">
@@ -66,11 +247,15 @@
                     <p class="mb-0 small" style="color:rgba(255,255,255,.85)">Consulta tus datos personales y protege el acceso a tu cuenta.</p>
                 </div>
                 <span class="badge rounded-pill border border-white border-opacity-25 bg-white bg-opacity-25 text-white px-3 py-2 align-self-start align-self-sm-center">
-                <i class="bi bi-person-badge me-1" aria-hidden="true"></i>{{ $rol?->label() ?? 'Sin rol asignado' }}
-            </span>
+            <i class="bi bi-person-badge me-1" aria-hidden="true"></i>{{ $rol?->label() ?? 'Sin rol asignado' }}
+        </span>
             </div>
         </div>
+    </div>
+@endsection
 
+@section('content')
+    <div class="perfil-page">
         @if(session('status'))
             <div class="alert alert-success d-flex align-items-center gap-2 rounded-3" role="status">
                 <i class="bi bi-check-circle-fill" aria-hidden="true"></i>
@@ -176,8 +361,28 @@
             </div>
         </div>
     </div>
+@endsection
 
+@push('scripts')
     <script>
+        // Refleja el fondo del sidebar Metis en el encabezado y botón de Mi perfil.
+        // Si el sidebar tiene un degradado, reutiliza ese mismo degradado.
+        const perfilSidebar = document.querySelector('.admin-sidebar');
+        if (perfilSidebar) {
+            const estiloSidebar = window.getComputedStyle(perfilSidebar);
+            const imagen = estiloSidebar.backgroundImage;
+            const color = estiloSidebar.backgroundColor;
+            const fondo = imagen && imagen !== 'none'
+                ? `${imagen}, ${color}`
+                : (color && color !== 'rgba(0, 0, 0, 0)' ? color : null);
+
+            if (fondo) {
+                document.querySelectorAll('.perfil-page').forEach(pagina => {
+                    pagina.style.setProperty('--perfil-sidebar-bg', fondo);
+                });
+            }
+        }
+
         document.querySelectorAll('[data-perfil-password]').forEach(button => {
             button.addEventListener('click', () => {
                 const input = document.getElementById(button.dataset.perfilPassword);
@@ -191,4 +396,4 @@
             });
         });
     </script>
-@endsection
+@endpush

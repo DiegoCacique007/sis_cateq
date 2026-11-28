@@ -1,4 +1,4 @@
-@extends('layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
 
 @section('title', 'Registros Pendientes | Sis_Cateq')
 @section('subtitle', 'Aprobación de accesos')
@@ -30,9 +30,8 @@
 
         .pendiente-card:hover {
             transform: translateY(-4px);
-            box-shadow:
-                0 10px 15px -3px rgba(30, 58, 138, 0.10),
-                0 4px 6px -2px rgba(30, 58, 138, 0.05);
+            box-shadow: 0 10px 15px -3px rgba(30, 58, 138, 0.10),
+            0 4px 6px -2px rgba(30, 58, 138, 0.05);
         }
 
         .pendiente-card .card-header-content {
@@ -220,7 +219,8 @@
         </div>
 
         <div>
-            <a class="btn btn-outline-parroquia btn-sm px-4 rounded-pill fw-bold" href="{{ route('secretaria.dashboard') }}">
+            <a class="btn btn-outline-parroquia btn-sm px-4 rounded-pill fw-bold"
+               href="{{ route('secretaria.dashboard') }}">
                 <i class="bi bi-arrow-left me-1"></i>
                 Volver al Inicio
             </a>
@@ -248,10 +248,10 @@
                     <i class="bi bi-search"></i>
                 </span>
                 <input
-                    id="searchInput"
-                    type="text"
-                    class="form-control border-start-0 ps-0"
-                    placeholder="Nombre o correo..."
+                        id="searchInput"
+                        type="text"
+                        class="form-control border-start-0 ps-0"
+                        placeholder="Nombre o correo..."
                 >
             </div>
         </div>
@@ -266,8 +266,8 @@
                 <div class="pendientes-grid" id="pendientesGrid">
                     @foreach($pendientes as $u)
                         <div
-                            class="pendiente-card"
-                            data-search="{{ strtolower($u->name . ' ' . $u->email . ' ' . ($u->requested_role ?? 'catequista') . ' ' . $u->role) }}"
+                                class="pendiente-card"
+                                data-search="{{ strtolower($u->name . ' ' . $u->email . ' ' . ($u->requested_role ?? 'catequista') . ' ' . $u->role) }}"
                         >
                             <div class="card-header-content">
                                 <h4 class="user-name">
@@ -336,8 +336,8 @@
                                     @csrf
 
                                     <button
-                                        type="submit"
-                                        class="btn-block-card"
+                                            type="submit"
+                                            class="btn-block-card"
                                     >
                                         <i class="bi bi-slash-circle"></i>
                                         Bloquear
@@ -355,7 +355,8 @@
 
                 <div class="tip-box">
                     <i class="bi bi-lightbulb text-warning me-1"></i>
-                    <strong>Tip:</strong> revisa la solicitud antes de aprobar. Si no reconoces el correo o nombre, puedes bloquear la cuenta.
+                    <strong>Tip:</strong> revisa la solicitud antes de aprobar. Si no reconoces el correo o nombre,
+                    puedes bloquear la cuenta.
                 </div>
             @endif
         </div>

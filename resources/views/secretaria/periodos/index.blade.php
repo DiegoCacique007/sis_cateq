@@ -1,374 +1,180 @@
-@extends('layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
+
+@php
+    $esSecretaria = auth()->check() && auth()->user()->role === 'secretaria';
+    $rutaListado = 'secretaria.periodos.index';
+@endphp
 
 @section('title', 'Periodos - Secretaría')
-@section('header_title', 'Gestión de Periodos')
+@section('header_title', 'Periodos')
+@section('header_subtitle', 'Registro, búsqueda y administración de los periodos de catequesis.')
+
+@section('header_actions')
+    @if($esSecretaria)
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCrear">
+            <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo periodo
+        </button>
+    @endif
+@endsection
 
 @section('content')
-    <style>
-        .periodos-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-            gap: 1.5rem;
-            padding: 1.5rem;
-        }
+    @php
+        // Respeta los mismos parámetros de búsqueda y paginación que la vista original.
+        $search = request()->query('search', '');
+        $search = is_string($search) ? trim($search) : '';
+        $solicitado = request()->query('per_page', 25);
+        $perPage = (is_scalar($solicitado) && in_array((int) $solicitado, [10, 25, 50, 100], true))
+            ? (int) $solicitado : 25;
+        $periodoActivoId = session('periodo_activo_id');
+        $indicadores = [];
 
-        .periodo-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 0.75rem;
-            padding: 1.25rem;
-            position: relative;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-            transition: all 0.3s ease;
-            font-family: 'Inter', 'Segoe UI', 'Roboto', sans-serif;
-            display: flex;
-            flex-direction: column;
-            min-height: 170px;
-        }
+        // Conteos reales de todos los periodos registrados, antes de aplicar el filtro de búsqueda.
+        // No se modifica el controlador ni se utilizan cifras ficticias.
+        if ($esSecretaria) {
+            $periodosBase = \Illuminate\Support\Facades\DB::table('periodos')->whereNull('periodos.deleted_at');
+            $totalPeriodos = (clone $periodosBase)->count();
+            $totalActivos = (clone $periodosBase)->where('periodos.estado', 1)->count();
+            $totalInactivos = (clone $periodosBase)->where(function ($q) {
+                $q->where('periodos.estado', 0)->orWhereNull('periodos.estado');
+            })->count();
+            $conInscripciones = (clone $periodosBase)->whereExists(function ($q) {
+                $q->selectRaw('1')
+                    ->from('inscripciones')
+                    ->whereColumn('inscripciones.periodo_id', 'periodos.id')
+                    ->whereNull('inscripciones.deleted_at');
+            })->count();
 
-        .periodo-card:hover {
-            transform: translateY(-4px);
-            box-shadow:
-                0 10px 15px -3px rgba(30, 58, 138, 0.10),
-                0 4px 6px -2px rgba(30, 58, 138, 0.05);
+            $indicadores = [
+                ['titulo' => 'Todos los periodos', 'valor' => $totalPeriodos, 'icono' => 'bi-calendar-range-fill', 'color' => 'gu-blue'],
+                ['titulo' => 'Periodos activos', 'valor' => $totalActivos, 'icono' => 'bi-check-circle-fill', 'color' => 'gu-green'],
+                ['titulo' => 'Periodos inactivos', 'valor' => $totalInactivos, 'icono' => 'bi-clock-history', 'color' => 'gu-orange'],
+                ['titulo' => 'Con inscripciones', 'valor' => $conInscripciones, 'icono' => 'bi-people-fill', 'color' => 'gu-red'],
+            ];
         }
+    @endphp
 
-        .periodo-card .card-header-content {
-            margin-bottom: 1rem;
-            padding-right: 4.5rem;
-        }
+    <div class="gu-wrap lst-wrap">
+        @if($esSecretaria)
+            <x-listado.resumen etiqueta="Resumen de periodos">
+                @foreach($indicadores as $indicador)
+                    <div class="gu-stat {{ $indicador['color'] }}">
+                        <span class="gu-stat-icon"><i class="bi {{ $indicador['icono'] }}" aria-hidden="true"></i></span>
+                        <span class="gu-stat-info">
+                            <span class="gu-stat-title">{{ $indicador['titulo'] }}</span>
+                            <strong class="gu-stat-value">{{ number_format($indicador['valor']) }}</strong>
+                        </span>
+                    </div>
+                @endforeach
+            </x-listado.resumen>
+        @endif
 
-        .periodo-card .period-title {
-            color: #1e3a8a;
-            font-weight: 700;
-            font-size: 1.08rem;
-            margin: 0 0 0.25rem 0;
-            line-height: 1.25;
-        }
-
-        .periodo-card .period-subtitle {
-            color: #64748b;
-            font-weight: 400;
-            font-size: 0.875rem;
-            display: block;
-        }
-
-        .periodo-card .card-body-content {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-top: auto;
-        }
-
-        .periodo-card .info-badge {
-            border-radius: 9999px;
-            padding: 0.25rem 0.75rem;
-            font-size: 0.85rem;
-            font-weight: 400;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-        }
-
-        .periodo-card .date-start-badge {
-            background-color: #eef2ff;
-            color: #2563eb;
-            border: 1px solid #3b82f6;
-        }
-
-        .periodo-card .date-end-badge {
-            background-color: #f0f9ff;
-            color: #0284c7;
-            border: 1px solid #0284c7;
-        }
-
-        .periodo-card .status-active-badge {
-            background-color: #ecfdf5;
-            color: #059669;
-            border: 1px solid #10b981;
-        }
-
-        .periodo-card .status-inactive-badge {
-            background-color: #f8fafc;
-            color: #64748b;
-            border: 1px solid #94a3b8;
-        }
-
-        .periodo-card .card-actions {
-            position: absolute;
-            top: 1.25rem;
-            right: 1.25rem;
-            display: flex;
-            gap: 0.5rem;
-        }
-
-        .periodo-card .btn-circle {
-            width: 34px;
-            height: 34px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: transparent;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            padding: 0;
-            font-size: 0.9rem;
-        }
-
-        .periodo-card .btn-edit {
-            border: 1px solid #3b82f6;
-            color: #3b82f6;
-        }
-
-        .periodo-card .btn-edit:hover {
-            background-color: #3b82f6;
-            color: #ffffff;
-        }
-
-        .periodo-card .btn-delete {
-            border: 1px solid #ef4444;
-            color: #ef4444;
-        }
-
-        .periodo-card .btn-delete:hover {
-            background-color: #ef4444;
-            color: #ffffff;
-        }
-
-        .empty-state {
-            grid-column: 1 / -1;
-            text-align: center;
-            padding: 3rem;
-            color: #64748b;
-            border: 1px dashed #e2e8f0;
-            border-radius: 0.75rem;
-            background: #ffffff;
-        }
-
-        .empty-state i {
-            font-size: 2.4rem;
-            color: #94a3b8;
-            display: block;
-            margin-bottom: 0.75rem;
-        }
-
-        .module-filter-bar {
-            background: #ffffff;
-        }
-
-        .modal-content {
-            border-radius: 18px;
-        }
-
-        @media (max-width: 768px) {
-            .periodos-grid {
-                grid-template-columns: 1fr;
-                padding: 1rem;
-            }
-        }
-    </style>
-
-    <div class="card card-parroquia module-card border-0 shadow-sm">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div>
-                <h5 class="fw-bold mb-0 module-title">Periodos</h5>
-                <small class="text-muted">Administración de periodos activos e inactivos.</small>
+        <x-listado.filtros
+            :action="route($rutaListado)"
+            :limpiar="route($rutaListado)"
+            :insignia="$search !== '' ? 'Periodos filtrados' : 'Todos los periodos'"
+            descripcion="Busca por fecha o estado y elige cuántos periodos mostrar por página.">
+            <div class="col-12 col-md-8 col-lg-8">
+                <label for="buscar-periodo" class="form-label small fw-semibold mb-1">Buscar periodo</label>
+                <input id="buscar-periodo" name="search" type="search" maxlength="100"
+                       class="form-control" value="{{ $search }}"
+                       placeholder="Buscar por fecha o estado...">
             </div>
+            <x-listado.por-pagina :valor="$perPage" />
+        </x-listado.filtros>
 
-            <button class="btn btn-parroquia rounded-pill px-4" data-bs-toggle="modal" data-bs-target="#modalCrear">
-                <i class="bi bi-plus-lg me-1"></i> Nuevo periodo
-            </button>
-        </div>
+        <x-listado.resultados
+            :titulo="$search !== '' ? 'Resultados de búsqueda' : 'Todos los periodos'"
+            :total="$registros->total()"
+            unidad="periodo"
+            unidades="periodos"
+            :ayuda="$esSecretaria ? 'Usa el botón del lápiz para editar las fechas o el estado del periodo.' : 'Consulta de solo lectura.'">
+            @if($registros->isEmpty())
+                @if($search !== '')
+                    <x-listado.vacio titulo="No encontramos periodos con esos filtros"
+                                     texto="Prueba con otro término o limpia la búsqueda." />
+                @else
+                    <x-listado.vacio titulo="Aún no hay periodos registrados"
+                                     :texto="$esSecretaria ? 'Usa «Nuevo periodo» para registrar el primero.' : 'No hay periodos disponibles para consultar.'" />
+                @endif
+            @else
+                <div class="gu-grid">
+                    @foreach($registros as $registro)
+                        @php
+                            $fechaInicioTexto = $registro->fecha_inicio
+                                ? \Carbon\Carbon::parse($registro->fecha_inicio)->format('d/m/Y') : 'N/D';
+                            $fechaFinTexto = $registro->fecha_fin
+                                ? \Carbon\Carbon::parse($registro->fecha_fin)->format('d/m/Y') : 'N/D';
+                            $esActivo = (int) $registro->estado === 1;
+                            $tituloPeriodo = "Periodo {$fechaInicioTexto} - {$fechaFinTexto}";
+                        @endphp
+                        <x-listado.tarjeta :titulo="$tituloPeriodo"
+                                           subtitulo="Periodo de catequesis registrado"
+                                           data-periodo="{{ $registro->id }}">
+                            <x-slot:insignias>
+                                @if($esActivo)
+                                    <x-listado.insignia tono="gu-approved" icono="bi-check-circle">Activo</x-listado.insignia>
+                                @else
+                                    <x-listado.insignia tono="gu-neutral" icono="bi-x-circle">Inactivo</x-listado.insignia>
+                                @endif
+                                @if((string) $periodoActivoId === (string) $registro->id)
+                                    <x-listado.insignia icono="bi-calendar-check">Periodo seleccionado</x-listado.insignia>
+                                @endif
+                            </x-slot:insignias>
+                            <x-slot:datos>
+                                <x-listado.dato icono="bi-calendar-event">Inicio: <strong>{{ $fechaInicioTexto }}</strong></x-listado.dato>
+                                <x-listado.dato icono="bi-calendar-check">Fin: <strong>{{ $fechaFinTexto }}</strong></x-listado.dato>
+                            </x-slot:datos>
 
-        <div class="card-body border-bottom module-filter-bar">
-            <form method="GET" action="{{ route('secretaria.periodos.index') }}" class="row g-2 align-items-center">
-                <div class="col-md-8">
-                    <input
-                        type="text"
-                        name="search"
-                        value="{{ request('search') }}"
-                        class="form-control"
-                        placeholder="Buscar por fecha o estado..."
-                    >
+                            @if($esSecretaria)
+                                <button type="button" class="gu-card-edit"
+                                        data-bs-toggle="modal" data-bs-target="#modalEditar{{ $registro->id }}"
+                                        aria-label="Editar {{ $tituloPeriodo }}" title="Editar">
+                                    <i class="bi bi-pencil-fill" aria-hidden="true"></i>
+                                </button>
+                                <div class="gu-card-actions">
+                                    <form action="{{ route('secretaria.periodos.destroy', $registro->id) }}"
+                                          method="POST" class="js-confirm-form"
+                                          data-confirm-title="¿Eliminar el periodo?"
+                                          data-confirm-text="Se intentará eliminar {{ $tituloPeriodo }}. Si tiene inscripciones, grupos asignados, evaluaciones u otros datos asociados, el sistema impedirá eliminarlo. Puedes corregir el periodo desde Editar."
+                                          data-confirm-button="Eliminar" data-confirm-danger="1">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">
+                                            <i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar
+                                        </button>
+                                    </form>
+                                </div>
+                            @endif
+                        </x-listado.tarjeta>
+                    @endforeach
                 </div>
+            @endif
+        </x-listado.resultados>
 
-                <div class="col-md-2">
-                    <select name="per_page" class="form-select">
-                        <option value="10" {{ request('per_page') == 10 ? 'selected' : '' }}>10</option>
-                        <option value="25" {{ request('per_page', 25) == 25 ? 'selected' : '' }}>25</option>
-                        <option value="50" {{ request('per_page') == 50 ? 'selected' : '' }}>50</option>
-                        <option value="100" {{ request('per_page') == 100 ? 'selected' : '' }}>100</option>
-                    </select>
-                </div>
+        <div class="gu-pagination">{{ $registros->withQueryString()->links() }}</div>
 
-                <div class="col-md-2 d-grid">
-                    <button class="btn btn-outline-primary">
-                        <i class="bi bi-search me-1"></i> Buscar
-                    </button>
-                </div>
-            </form>
-        </div>
-
-        <div class="periodos-grid">
-            @forelse($registros as $registro)
-                @php
-                    $fechaInicioTexto = $registro->fecha_inicio
-                        ? \Carbon\Carbon::parse($registro->fecha_inicio)->format('d/m/Y')
-                        : 'N/D';
-
-                    $fechaFinTexto = $registro->fecha_fin
-                        ? \Carbon\Carbon::parse($registro->fecha_fin)->format('d/m/Y')
-                        : 'N/D';
-                @endphp
-
-                <div class="periodo-card">
-                    <div class="card-actions">
-                        <button
-                            type="button"
-                            class="btn-circle btn-edit"
-                            data-bs-toggle="modal"
-                            data-bs-target="#modalEditar{{ $registro->id }}"
-                            title="Editar"
-                        >
-                            <i class="bi bi-pencil-fill"></i>
-                        </button>
-
-                        <form
-                            action="{{ route('secretaria.periodos.destroy', $registro->id) }}"
-                            method="POST"
-                            class="d-inline js-delete-form"
-                            data-message="Esta acción eliminará el periodo seleccionado. Si tiene datos asociados, no se eliminará."
-                        >
-                            @csrf
-                            @method('DELETE')
-
-                            <button type="submit" class="btn-circle btn-delete" title="Eliminar">
-                                <i class="bi bi-trash-fill"></i>
-                            </button>
-                        </form>
-                    </div>
-
-                    <div class="card-header-content">
-                        <h4 class="period-title">
-                            Periodo {{ $fechaInicioTexto }} - {{ $fechaFinTexto }}
-                        </h4>
-
-                        <span class="period-subtitle">
-                            Periodo de catequesis registrado
-                        </span>
-                    </div>
-
-                    <div class="card-body-content">
-                        <span class="info-badge date-start-badge">
-                            <i class="bi bi-calendar-event"></i>
-                            Inicio: {{ $fechaInicioTexto }}
-                        </span>
-
-                        <span class="info-badge date-end-badge">
-                            <i class="bi bi-calendar-check"></i>
-                            Fin: {{ $fechaFinTexto }}
-                        </span>
-
-                        @if((int) $registro->estado === 1)
-                            <span class="info-badge status-active-badge">
-                                <i class="bi bi-check-circle"></i>
-                                Activo
-                            </span>
-                        @else
-                            <span class="info-badge status-inactive-badge">
-                                <i class="bi bi-x-circle"></i>
-                                Inactivo
-                            </span>
-                        @endif
-                    </div>
-                </div>
-            @empty
-                <div class="empty-state">
-                    <i class="bi bi-calendar-x"></i>
-                    No hay periodos registrados.
-                </div>
-            @endforelse
-        </div>
-
-        <div class="card-footer bg-white">
-            {{ $registros->withQueryString()->links() }}
-        </div>
+        @if($esSecretaria)
+            <p class="gu-note mt-3">
+                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                Los indicadores muestran los totales generales de periodos antes de aplicar los filtros.
+                «Con inscripciones» indica periodos que tienen al menos una inscripción registrada.
+                El estado «Activo» se obtiene del registro; «Periodo seleccionado» indica el periodo actual de la sesión.
+                Los periodos con datos relacionados no se pueden eliminar.
+            </p>
+        @endif
     </div>
 
-    <div class="modal fade" id="modalCrear" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-0 shadow">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Nuevo periodo</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-
-                <form action="{{ route('secretaria.periodos.store') }}" method="POST">
-                    @csrf
-
-                    <div class="modal-body row g-3">
-                        <div class="col-md-6">
-                            <label class="form-label">Fecha de inicio</label>
-                            <input
-                                type="date"
-                                name="fecha_inicio"
-                                value="{{ old('fecha_inicio') }}"
-                                class="form-control"
-                                required
-                            >
-                        </div>
-
-                        <div class="col-md-6">
-                            <label class="form-label">Fecha de fin</label>
-                            <input
-                                type="date"
-                                name="fecha_fin"
-                                value="{{ old('fecha_fin') }}"
-                                class="form-control"
-                                required
-                            >
-                        </div>
-
-                        <div class="col-md-12">
-                            <label class="form-label">Estado</label>
-                            <select name="estado" class="form-select" required>
-                                <option value="1" {{ (string) old('estado', '1') === '1' ? 'selected' : '' }}>
-                                    Activo
-                                </option>
-                                <option value="0" {{ (string) old('estado', '1') === '0' ? 'selected' : '' }}>
-                                    Inactivo
-                                </option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
-                            Cancelar
-                        </button>
-
-                        <button class="btn btn-parroquia rounded-pill px-4">
-                            Guardar
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
-
-    @foreach($registros as $registro)
-        <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1">
+    @if($esSecretaria)
+        <div class="modal fade" id="modalCrear" tabindex="-1">
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content border-0 shadow">
                     <div class="modal-header">
-                        <h5 class="modal-title fw-bold">Editar periodo</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold">Nuevo periodo</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                     </div>
 
-                    <form action="{{ route('secretaria.periodos.update', $registro->id) }}" method="POST">
+                    <form action="{{ route('secretaria.periodos.store') }}" method="POST">
                         @csrf
-                        @method('PUT')
 
                         <div class="modal-body row g-3">
                             <div class="col-md-6">
@@ -376,7 +182,7 @@
                                 <input
                                     type="date"
                                     name="fecha_inicio"
-                                    value="{{ old('fecha_inicio', $registro->fecha_inicio ? \Carbon\Carbon::parse($registro->fecha_inicio)->format('Y-m-d') : '') }}"
+                                    value="{{ old('fecha_inicio') }}"
                                     class="form-control"
                                     required
                                 >
@@ -387,7 +193,7 @@
                                 <input
                                     type="date"
                                     name="fecha_fin"
-                                    value="{{ old('fecha_fin', $registro->fecha_fin ? \Carbon\Carbon::parse($registro->fecha_fin)->format('Y-m-d') : '') }}"
+                                    value="{{ old('fecha_fin') }}"
                                     class="form-control"
                                     required
                                 >
@@ -396,10 +202,10 @@
                             <div class="col-md-12">
                                 <label class="form-label">Estado</label>
                                 <select name="estado" class="form-select" required>
-                                    <option value="1" {{ (string) old('estado', $registro->estado) === '1' ? 'selected' : '' }}>
+                                    <option value="1" {{ (string) old('estado', '1') === '1' ? 'selected' : '' }}>
                                         Activo
                                     </option>
-                                    <option value="0" {{ (string) old('estado', $registro->estado) === '0' ? 'selected' : '' }}>
+                                    <option value="0" {{ (string) old('estado', '1') === '0' ? 'selected' : '' }}>
                                         Inactivo
                                     </option>
                                 </select>
@@ -412,12 +218,78 @@
                             </button>
 
                             <button class="btn btn-parroquia rounded-pill px-4">
-                                Actualizar
+                                Guardar
                             </button>
                         </div>
                     </form>
                 </div>
             </div>
         </div>
-    @endforeach
+
+        @foreach($registros as $registro)
+            <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content border-0 shadow">
+                        <div class="modal-header">
+                            <h5 class="modal-title fw-bold">Editar periodo</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                        </div>
+
+                        <form action="{{ route('secretaria.periodos.update', $registro->id) }}" method="POST">
+                            @csrf
+                            @method('PUT')
+
+                            <div class="modal-body row g-3">
+                                <div class="col-md-6">
+                                    <label class="form-label">Fecha de inicio</label>
+                                    <input
+                                        type="date"
+                                        name="fecha_inicio"
+                                        value="{{ old('fecha_inicio', $registro->fecha_inicio ? \Carbon\Carbon::parse($registro->fecha_inicio)->format('Y-m-d') : '') }}"
+                                        class="form-control"
+                                        required
+                                    >
+                                </div>
+
+                                <div class="col-md-6">
+                                    <label class="form-label">Fecha de fin</label>
+                                    <input
+                                        type="date"
+                                        name="fecha_fin"
+                                        value="{{ old('fecha_fin', $registro->fecha_fin ? \Carbon\Carbon::parse($registro->fecha_fin)->format('Y-m-d') : '') }}"
+                                        class="form-control"
+                                        required
+                                    >
+                                </div>
+
+                                <div class="col-md-12">
+                                    <label class="form-label">Estado</label>
+                                    <select name="estado" class="form-select" required>
+                                        <option value="1" {{ (string) old('estado', $registro->estado) === '1' ? 'selected' : '' }}>
+                                            Activo
+                                        </option>
+                                        <option value="0" {{ (string) old('estado', $registro->estado) === '0' ? 'selected' : '' }}>
+                                            Inactivo
+                                        </option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
+                                    Cancelar
+                                </button>
+
+                                <button class="btn btn-parroquia rounded-pill px-4">
+                                    Actualizar
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        @endforeach
+
+        <x-listado.confirmaciones />
+    @endif
 @endsection

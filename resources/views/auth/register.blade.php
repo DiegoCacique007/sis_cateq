@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Registro | Parroquia La Asunción de María</title>
 
+    {{-- Favicon de La Asunción de María (v=3 evita reutilizar el ícono anterior en caché) --}}
+    <link rel="icon" type="image/png" href="{{ asset('logos/logo_asuncion_de_maria.png') }}?v=3">
+    <link rel="shortcut icon" type="image/png" href="{{ asset('logos/logo_asuncion_de_maria.png') }}?v=3">
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
     {{-- Bootstrap & Icons --}}
@@ -717,3 +720,4 @@
 
 </body>
 </html>
+

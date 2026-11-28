@@ -1,4 +1,4 @@
-@extends($layout_role ?? 'layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
 @section('title', 'Seleccionar boleta')
 @section('header_title', 'Boletas de Evaluación')
 @section('content')

@@ -1,292 +1,180 @@
-@extends('layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
 
-@section('title', 'Asignación de Grupos - Secretaría')
-@section('header_title', 'Asignación de Grupos')
+@section('title', 'Asignar grupos - Secretaría')
+@section('header_title', 'Asignar grupos')
+@section('header_subtitle', 'Grupos del periodo actual con su comunidad, nivel y catequista.')
+
+@section('header_actions')
+    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCrear">
+        <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva asignación
+    </button>
+@endsection
 
 @section('content')
     @php
         $catequistasLista = $catequistas ?? $users ?? collect();
+        // Formato de «Gestión de usuarios» con los componentes resources/views/components/listado/*. Solo Secretaría
+        // tiene ruta a esta pantalla; siempre el periodo actual (se cambia con «Periodo actual»).
+        $sacramentos = \App\Http\Controllers\Secretaria\AlumnoController::SACRAMENTOS;
+        $ruta = 'secretaria.asigna_grupo.index';
+        $tarjetas = [
+            'todos' => ['Asignaciones del periodo', 'bi-diagram-3-fill', 'gu-blue'],
+            'catequista_sin_acceso' => ['Catequista sin acceso', 'bi-person-x-fill', 'gu-red'],
+            'varias' => ['Grupo con varias asignaciones', 'bi-intersect', 'gu-orange'],
+            'sin_alumnos' => ['Sin alumnos inscritos', 'bi-people', 'gu-green'],
+        ];
+        $estadoCatequista = ['bloqueado' => 'bloqueado', 'pendiente' => 'pendiente'];
+        $hayFiltros = $search !== '' || $comunidadId || $catequistaId || $nivel !== '';
     @endphp
 
-    <style>
-        .asignaciones-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-            gap: 1.5rem;
-            padding: 1.5rem;
-        }
+    <div class="gu-wrap lst-wrap">
+        <x-listado.resumen etiqueta="Secciones de asignaciones">
+            @foreach($tarjetas as $clave => [$titulo, $icono, $color])
+                <x-listado.tarjeta-resumen :href="route($ruta, ['seccion' => $clave])" :titulo="$titulo" :valor="$resumen[$clave] ?? 0"
+                                           :icono="$icono" :color="$color" :activa="$seccion === $clave" />
+            @endforeach
+        </x-listado.resumen>
 
-        .asignacion-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 0.75rem;
-            padding: 1.25rem;
-            position: relative;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-            transition: all 0.3s ease;
-            font-family: 'Inter', 'Segoe UI', 'Roboto', sans-serif;
-            display: flex;
-            flex-direction: column;
-            min-height: 175px;
-        }
+        <p class="gu-note mb-3" data-catequistas-sin-grupo>
+            <i class="bi bi-person-exclamation me-1" aria-hidden="true"></i>{{ match (true) {
+                $catequistasSinGrupo === 0 => 'Todos los catequistas aprobados tienen grupo en este periodo.',
+                $catequistasSinGrupo === 1 => '1 catequista aprobado sin grupo en este periodo.',
+                default => $catequistasSinGrupo.' catequistas aprobados sin grupo en este periodo.',
+            } }}
+        </p>
 
-        .asignacion-card:hover {
-            transform: translateY(-4px);
-            box-shadow:
-                0 10px 15px -3px rgba(30, 58, 138, 0.10),
-                0 4px 6px -2px rgba(30, 58, 138, 0.05);
-        }
-
-        .asignacion-card .card-header-content {
-            margin-bottom: 1rem;
-            padding-right: 4.5rem;
-        }
-
-        .asignacion-card .main-title {
-            color: #1e3a8a;
-            font-weight: 700;
-            font-size: 1.08rem;
-            margin: 0 0 0.25rem 0;
-            line-height: 1.25;
-        }
-
-        .asignacion-card .main-subtitle {
-            color: #64748b;
-            font-weight: 400;
-            font-size: 0.875rem;
-            display: block;
-        }
-
-        .asignacion-card .card-body-content {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-top: auto;
-        }
-
-        .asignacion-card .info-badge {
-            background-color: #f0f9ff;
-            color: #0284c7;
-            border: 1px solid #0284c7;
-            border-radius: 9999px;
-            padding: 0.25rem 0.75rem;
-            font-size: 0.85rem;
-            font-weight: 400;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-        }
-
-        .asignacion-card .community-badge {
-            background-color: #eef2ff;
-            color: #2563eb;
-            border: 1px solid #3b82f6;
-        }
-
-        .asignacion-card .group-badge {
-            background-color: #f0f9ff;
-            color: #0284c7;
-            border: 1px solid #0284c7;
-        }
-
-        .asignacion-card .level-badge {
-            background-color: #ecfdf5;
-            color: #059669;
-            border: 1px solid #10b981;
-        }
-
-        .asignacion-card .catequista-badge {
-            background-color: #fff7ed;
-            color: #d97706;
-            border: 1px solid #f59e0b;
-        }
-
-        .asignacion-card .card-actions {
-            position: absolute;
-            top: 1.25rem;
-            right: 1.25rem;
-            display: flex;
-            gap: 0.5rem;
-        }
-
-        .asignacion-card .btn-circle {
-            width: 34px;
-            height: 34px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: transparent;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            padding: 0;
-            font-size: 0.9rem;
-        }
-
-        .asignacion-card .btn-edit {
-            border: 1px solid #3b82f6;
-            color: #3b82f6;
-        }
-
-        .asignacion-card .btn-edit:hover {
-            background-color: #3b82f6;
-            color: #ffffff;
-        }
-
-        .asignacion-card .btn-delete {
-            border: 1px solid #ef4444;
-            color: #ef4444;
-        }
-
-        .asignacion-card .btn-delete:hover {
-            background-color: #ef4444;
-            color: #ffffff;
-        }
-
-        .empty-state {
-            grid-column: 1 / -1;
-            text-align: center;
-            padding: 3rem;
-            color: #64748b;
-            border: 1px dashed #e2e8f0;
-            border-radius: 0.75rem;
-            background: #ffffff;
-        }
-
-        .empty-state i {
-            font-size: 2.4rem;
-            color: #94a3b8;
-            display: block;
-            margin-bottom: 0.75rem;
-        }
-
-        .module-filter-bar {
-            background: #ffffff;
-        }
-
-        .modal-content {
-            border-radius: 18px;
-        }
-
-        @media (max-width: 768px) {
-            .asignaciones-grid {
-                grid-template-columns: 1fr;
-                padding: 1rem;
-            }
-        }
-    </style>
-
-    <div class="card card-parroquia module-card border-0 shadow-sm">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div>
-                <h5 class="fw-bold mb-0 module-title">Asignación de grupos</h5>
-                <small class="text-muted">Relación entre comunidad, grupo, nivel y catequista.</small>
+        <x-listado.filtros :action="route($ruta)" :limpiar="route($ruta, ['seccion' => $seccion])" :insignia="$tarjetas[$seccion][0]"
+                           descripcion="Encuentra asignaciones del periodo actual por grupo, comunidad, nivel o catequista.">
+            <input type="hidden" name="seccion" value="{{ $seccion }}">
+            <div class="col-12 col-lg-3">
+                <label for="search" class="form-label small fw-semibold mb-1">Buscar</label>
+                <input id="search" name="search" type="search" maxlength="100" class="form-control" value="{{ $search }}"
+                       placeholder="Grupo, comunidad, nivel o catequista...">
             </div>
+            <div class="col-6 col-md-4 col-lg-2">
+                <label for="comunidad_id" class="form-label small fw-semibold mb-1">Comunidad</label>
+                <select id="comunidad_id" name="comunidad_id" class="form-select">
+                    <option value="">Todas</option>
+                    @foreach($comunidades as $comunidad)
+                        <option value="{{ $comunidad->id }}" @selected((int) $comunidadId === (int) $comunidad->id)>{{ $comunidad->comunidad }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-6 col-md-4 col-lg-1">
+                <label for="nivel" class="form-label small fw-semibold mb-1">Nivel</label>
+                <select id="nivel" name="nivel" class="form-select">
+                    <option value="">Todos</option>
+                    @foreach($sacramentos as $valor => $etiqueta)
+                        <optgroup label="{{ $etiqueta }}">
+                            <option value="sacramento:{{ $valor }}" @selected($nivel === 'sacramento:'.$valor)>{{ $etiqueta }} (todos los niveles)</option>
+                            @foreach($nivelesFiltro->where('sacramento', $valor) as $opcion)
+                                <option value="nivel:{{ $opcion->id }}" @selected($nivel === 'nivel:'.$opcion->id)>{{ $opcion->nivel }}</option>
+                            @endforeach
+                        </optgroup>
+                    @endforeach
+                    @if($nivelesFiltro->whereNotIn('sacramento', array_keys($sacramentos))->isNotEmpty())
+                        <optgroup label="Sin sacramento">
+                            @foreach($nivelesFiltro->whereNotIn('sacramento', array_keys($sacramentos)) as $opcion)
+                                <option value="nivel:{{ $opcion->id }}" @selected($nivel === 'nivel:'.$opcion->id)>{{ $opcion->nivel }}</option>
+                            @endforeach
+                        </optgroup>
+                    @endif
+                </select>
+            </div>
+            <div class="col-6 col-md-4 col-lg-2">
+                <label for="catequista_id" class="form-label small fw-semibold mb-1">Catequista</label>
+                <select id="catequista_id" name="catequista_id" class="form-select">
+                    <option value="">Todos</option>
+                    @foreach($catequistasFiltro as $opcion)
+                        @php
+                            $aviso = $opcion->role !== 'catequista' ? 'sin rol de catequista'
+                                : ($opcion->status !== 'aprobado' ? ($estadoCatequista[$opcion->status] ?? 'sin aprobar') : null);
+                        @endphp
+                        <option value="{{ $opcion->id }}" @selected((int) $catequistaId === (int) $opcion->id)>{{ $opcion->name }}{{ $aviso ? ' ('.$aviso.')' : '' }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <x-listado.por-pagina :valor="$perPage" />
+        </x-listado.filtros>
 
-            <button class="btn btn-parroquia rounded-pill px-4" data-bs-toggle="modal" data-bs-target="#modalCrear">
-                <i class="bi bi-plus-lg me-1"></i> Nueva asignación
-            </button>
-        </div>
+        <x-listado.resultados :titulo="$tarjetas[$seccion][0]" :total="$registros->total()" icono="bi-diagram-3"
+                              unidad="asignación" unidades="asignaciones" encontrado="encontrada" encontrados="encontradas"
+                              ayuda="Usa el botón del lápiz de una tarjeta para cambiar el catequista, el nivel o el grupo.">
+            @if($registros->isEmpty())
+                @if($hayFiltros)
+                    <x-listado.vacio icono="bi-diagram-3" titulo="No encontramos asignaciones con estos filtros" texto="Prueba con otro nombre o limpia los filtros." />
+                @elseif(($resumen['todos'] ?? 0) === 0)
+                    <x-listado.vacio icono="bi-diagram-3" titulo="Aún no hay asignaciones en este periodo" texto="Usa «Nueva asignación» para asignar el primer grupo." />
+                @else
+                    <x-listado.vacio icono="bi-diagram-3" titulo="No hay asignaciones en esta sección" texto="Selecciona otra tarjeta de resumen." />
+                @endif
+            @else
+                <div class="gu-grid">
+                    @foreach($registros as $registro)
+                        @php
+                            $grupo = $registro->grupo_nombre ?? 'Sin grupo';
+                            $comunidadNombre = $registro->comunidad_nombre ?? 'Sin comunidad';
+                            $catequistaNombre = $registro->catequista_nombre;
+                            $sacramento = $sacramentos[$registro->nivel_sacramento] ?? null;
+                            $textoEliminar = 'Se eliminará la asignación del grupo '.$grupo.' ('.$comunidadNombre.') '
+                                .($catequistaNombre !== null ? 'con '.$catequistaNombre : 'sin catequista').'.'
+                                .match (true) {
+                                    $registro->alumnos_count === 1 => ' El alumno inscrito y sus calificaciones dejarán de mostrarse en Evaluaciones y Boletas, y el catequista dejará de ver el grupo, mientras no tenga otra asignación válida.',
+                                    $registro->alumnos_count > 1 => ' Los '.$registro->alumnos_count.' alumnos inscritos y sus calificaciones dejarán de mostrarse en Evaluaciones y Boletas, y el catequista dejará de ver el grupo, mientras no tenga otra asignación válida.',
+                                    default => '',
+                                }
+                                .match (true) {
+                                    $registro->calificaciones_count === 1 => ' Tiene 1 calificación registrada.',
+                                    $registro->calificaciones_count > 1 => ' Tiene '.$registro->calificaciones_count.' calificaciones registradas.',
+                                    default => '',
+                                };
+                        @endphp
+                        <x-listado.tarjeta icono="bi-diagram-3" :titulo="$grupo" :subtitulo="$comunidadNombre" data-asignacion="{{ $registro->id }}">
+                            <x-slot:insignias>
+                                @if($registro->nivel_id === null || $registro->nivel_nombre === null)
+                                    <x-listado.insignia tono="gu-blocked" icono="bi-exclamation-triangle">Sin nivel</x-listado.insignia>
+                                @elseif($registro->nivel_eliminado)
+                                    <x-listado.insignia tono="gu-blocked" icono="bi-x-octagon">Nivel eliminado</x-listado.insignia>
+                                @elseif($sacramento)
+                                    <x-listado.insignia icono="bi-mortarboard">{{ \App\Support\Sacramentos::etiquetaNivel($registro->nivel_sacramento, $registro->nivel_nombre) }}</x-listado.insignia>
+                                @else
+                                    <x-listado.insignia tono="gu-neutral" icono="bi-layers">{{ $registro->nivel_nombre }} (sin sacramento)</x-listado.insignia>
+                                @endif
+                                @if($registro->aviso_catequista)
+                                    <x-listado.insignia :tono="$registro->aviso_catequista === 'Cuenta del catequista pendiente' ? 'gu-pending' : 'gu-blocked'"
+                                                        icono="bi-person-x">{{ $registro->aviso_catequista }}</x-listado.insignia>
+                                @endif
+                                @if($registro->grupo_repetido)
+                                    <x-listado.insignia tono="gu-pending" icono="bi-intersect">Grupo con varias asignaciones</x-listado.insignia>
+                                @endif
+                            </x-slot:insignias>
+                            <x-slot:datos>
+                                <x-listado.dato icono="bi-person-badge">Catequista: <strong>{{ $catequistaNombre ?? '—' }}</strong></x-listado.dato>
+                                <x-listado.dato icono="bi-people">Alumnos inscritos: <strong>{{ $registro->alumnos_count }}</strong></x-listado.dato>
+                            </x-slot:datos>
 
-        <div class="card-body border-bottom module-filter-bar">
-            <form method="GET" action="{{ route('secretaria.asigna_grupo.index') }}" class="row g-2 align-items-center">
-                <div class="col-md-8">
-                    <input
-                        type="text"
-                        name="search"
-                        value="{{ request('search') }}"
-                        class="form-control"
-                        placeholder="Buscar por comunidad, grupo, nivel o catequista..."
-                    >
+                            <button type="button" class="gu-card-edit" data-bs-toggle="modal" data-bs-target="#modalEditar{{ $registro->id }}"
+                                    aria-label="Editar la asignación del grupo {{ $grupo }}" title="Editar"><i class="bi bi-pencil-fill" aria-hidden="true"></i></button>
+                            <div class="gu-card-actions">
+                                <form method="POST" action="{{ route('secretaria.asigna_grupo.destroy', $registro->id) }}" class="js-confirm-form"
+                                      data-confirm-title="¿Eliminar la asignación?" data-confirm-text="{{ $textoEliminar }}"
+                                      data-confirm-button="Eliminar" data-confirm-danger="1">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar</button>
+                                </form>
+                            </div>
+                        </x-listado.tarjeta>
+                    @endforeach
                 </div>
+            @endif
+        </x-listado.resultados>
 
-                <div class="col-md-2">
-                    <select name="per_page" class="form-select">
-                        <option value="10" {{ request('per_page') == 10 ? 'selected' : '' }}>10</option>
-                        <option value="25" {{ request('per_page', 25) == 25 ? 'selected' : '' }}>25</option>
-                        <option value="50" {{ request('per_page') == 50 ? 'selected' : '' }}>50</option>
-                        <option value="100" {{ request('per_page') == 100 ? 'selected' : '' }}>100</option>
-                    </select>
-                </div>
-
-                <div class="col-md-2 d-grid">
-                    <button class="btn btn-outline-primary">
-                        <i class="bi bi-search me-1"></i> Buscar
-                    </button>
-                </div>
-            </form>
-        </div>
-
-        <div class="asignaciones-grid">
-            @forelse($registros as $registro)
-                <div class="asignacion-card">
-                    <div class="card-actions">
-                        <button
-                            type="button"
-                            class="btn-circle btn-edit"
-                            data-bs-toggle="modal"
-                            data-bs-target="#modalEditar{{ $registro->id }}"
-                            title="Editar"
-                        >
-                            <i class="bi bi-pencil-fill"></i>
-                        </button>
-
-                        <form
-                            action="{{ route('secretaria.asigna_grupo.destroy', $registro->id) }}"
-                            method="POST"
-                            class="d-inline js-delete-form"
-                            data-message="Esta acción eliminará la asignación seleccionada."
-                        >
-                            @csrf
-                            @method('DELETE')
-
-                            <button type="submit" class="btn-circle btn-delete" title="Eliminar">
-                                <i class="bi bi-trash-fill"></i>
-                            </button>
-                        </form>
-                    </div>
-
-                    <div class="card-header-content">
-                        <h4 class="main-title">
-                            {{ $registro->catequista_nombre ?? $registro->catequista->name ?? 'Sin catequista' }}
-                        </h4>
-
-                        <span class="main-subtitle">Catequista responsable del grupo</span>
-                    </div>
-
-                    <div class="card-body-content">
-                        <span class="info-badge community-badge">
-                            <i class="bi bi-geo-alt"></i>
-                            {{ $registro->comunidad_nombre ?? $registro->comunidad->comunidad ?? 'Sin comunidad' }}
-                        </span>
-
-                        <span class="info-badge group-badge">
-                            <i class="bi bi-collection"></i>
-                            {{ $registro->grupo_nombre ?? $registro->grupo->nombre ?? 'Sin grupo' }}
-                        </span>
-
-                        <span class="info-badge level-badge">
-                            <i class="bi bi-layers"></i>
-                            {{ $registro->nivel_nombre ?? $registro->nivel->nivel ?? 'Sin nivel' }}
-                        </span>
-
-                        <span class="info-badge catequista-badge">
-                            <i class="bi bi-person-badge"></i>
-                            Catequista
-                        </span>
-                    </div>
-                </div>
-            @empty
-                <div class="empty-state">
-                    <i class="bi bi-diagram-3"></i>
-                    No hay asignaciones registradas.
-                </div>
-            @endforelse
-        </div>
-
-        <div class="card-footer bg-white">
-            {{ $registros->withQueryString()->links() }}
-        </div>
+        <div class="gu-pagination">{{ $registros->links() }}</div>
+        <p class="gu-note mt-3"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Se muestran las asignaciones del periodo
+            actual; para ver otro periodo, cámbialo con «Periodo actual». Los indicadores superiores muestran los totales antes de
+            aplicar filtros. «Catequista sin acceso»: sin catequista, o con una cuenta bloqueada, pendiente o sin rol de catequista.
+            «Grupo con varias asignaciones»: el nivel de sus alumnos queda por confirmar.</p>
     </div>
 
     <div class="modal fade" id="modalCrear" tabindex="-1">
@@ -375,11 +263,20 @@
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
 
-                    <form action="{{ route('secretaria.asigna_grupo.update', $registro->id) }}" method="POST">
+                    {{-- Si la asignación tiene alumnos inscritos, guardar pide confirmación (los números solo van en data-*). --}}
+                    <form action="{{ route('secretaria.asigna_grupo.update', $registro->id) }}" method="POST"
+                          @if($registro->alumnos_count > 0)
+                              class="js-confirm-form" data-confirm-title="¿Guardar los cambios de la asignación?"
+                              data-confirm-text="{{ $registro->alumnos_count === 1
+                                  ? 'Cambiar el grupo o el nivel puede hacer que el alumno inscrito y sus calificaciones dejen de mostrarse. Cambiar solo el catequista lo conserva.'
+                                  : 'Cambiar el grupo o el nivel puede hacer que los '.$registro->alumnos_count.' alumnos inscritos y sus calificaciones dejen de mostrarse. Cambiar solo el catequista los conserva.' }}"
+                              data-confirm-button="Guardar"
+                          @endif>
                         @csrf
                         @method('PUT')
 
-                        <input type="hidden" name="periodo_id" value="{{ session('periodo_activo_id') ?? $registro->periodo_id }}">
+                        <input type="hidden" name="periodo_id"
+                               value="{{ session('periodo_activo_id') ?? $registro->periodo_id }}">
 
                         <div class="modal-body row g-3">
                             <div class="col-md-6">
@@ -441,4 +338,6 @@
             </div>
         </div>
     @endforeach
+
+    <x-listado.confirmaciones />
 @endsection

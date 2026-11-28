@@ -1,4 +1,4 @@
-@extends('layouts.app_parroquia_coordinador_comunidades')
+@extends('layouts.app_parroquia')
 
 @section('title', ($modulo ?? 'Módulo') . ' - Coordinador de Comunidades')
 @section('header_title', $modulo ?? 'Módulo')

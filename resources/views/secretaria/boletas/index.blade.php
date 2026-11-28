@@ -1,243 +1,287 @@
-@extends($layout_role ?? 'layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
 
 @php
-    $route_name = ($route_prefix ?? 'secretaria.') . 'boletas.index';
-    $route_generar = ($route_prefix ?? 'secretaria.') . 'boletas.generar';
+    // Mantener las rutas configuradas para el rol desde el controlador.
+    $rutaBoletas = ($route_prefix ?? 'secretaria.').'boletas.index';
+    $rutaGenerar = ($route_prefix ?? 'secretaria.').'boletas.generar';
+
     $filtros = $filtros ?? [];
     $catequistaFiltro = $filtros['catequista_id'] ?? null;
     $nivelFiltro = $filtros['nivel_id'] ?? null;
     $grupoFiltro = $filtros['grupo_id'] ?? null;
     $hayFiltros = filled($catequistaFiltro) || filled($nivelFiltro) || filled($grupoFiltro);
-    $totalEncontrados = $hayFiltros ? (method_exists($alumnos, 'total') ? $alumnos->total() : $alumnos->count()) : 0;
+
+    // Buscar y paginar únicamente sobre las inscripciones que entrega el controlador.
+    // No cambiar las consultas ni el alcance de acceso de cada rol.
+    $buscarEntrada = request()->query('buscar', '');
+    $buscarBoleta = is_string($buscarEntrada) ? mb_substr(trim($buscarEntrada), 0, 100) : '';
+    $porPaginaEntrada = request()->query('per_page', 25);
+    $porPagina = is_scalar($porPaginaEntrada) && in_array((int) $porPaginaEntrada, [10, 25, 50, 100], true)
+        ? (int) $porPaginaEntrada : 25;
+
+    $registrosBoletas = $alumnos instanceof \Illuminate\Support\Collection
+        ? $alumnos : collect($alumnos);
+
+    if (!$hayFiltros) {
+        $registrosBoletas = collect();
+    } elseif ($buscarBoleta !== '') {
+        $registrosBoletas = $registrosBoletas->filter(function ($inscripcion) use ($buscarBoleta) {
+            $alumno = $inscripcion->alumno;
+            $texto = trim(implode(' ', array_filter([
+                $alumno?->nombre,
+                $alumno?->apellido_paterno,
+                $alumno?->apellido_materno,
+                $inscripcion->grupo?->nombre,
+            ])));
+            return mb_stripos($texto, $buscarBoleta) !== false;
+        });
+    }
+
+    $registrosBoletas = $registrosBoletas->values();
+    $totalEncontrados = $registrosBoletas->count();
+    $totalPaginas = max(1, (int) ceil($totalEncontrados / $porPagina));
+    $paginaEntrada = request()->query('pagina_boletas', 1);
+    $paginaSolicitada = is_scalar($paginaEntrada) ? filter_var($paginaEntrada, FILTER_VALIDATE_INT) : false;
+    $paginaActual = min(max(1, $paginaSolicitada ?: 1), $totalPaginas);
+    $boletasPagina = $registrosBoletas->forPage($paginaActual, $porPagina);
+    $inicioPagina = $totalEncontrados ? (($paginaActual - 1) * $porPagina + 1) : 0;
+    $finPagina = $totalEncontrados ? min($paginaActual * $porPagina, $totalEncontrados) : 0;
+    $etiquetaFiltro = $hayFiltros ? 'Boletas filtradas' : 'Todas las boletas';
 @endphp
 
-@section('title', 'Boletas de evaluación')
-@section('header_title', 'Boletas de Evaluación')
-@section('header_subtitle', 'Consulta de alumnos y emisión de documentos académicos')
+@section('title', 'Boletas - Secretaría')
+@section('header_title', 'Boletas')
+@section('header_subtitle', 'Consulta las inscripciones del periodo actual y genera las boletas de evaluación.')
+
+@push('styles')
+    <style>
+        /* Solo ajustes propios de Boletas. El diseño principal lo proporcionan los componentes listado.* */
+        #boletas-listado .boletas-resumen-no-link { cursor: default; }
+        #boletas-listado .boletas-card-actions {
+            display: flex;
+            justify-content: flex-end;
+            flex-wrap: wrap;
+            gap: .5rem;
+        }
+        #boletas-listado .boletas-card-actions .btn { font-size: .79rem; }
+        #boletas-listado .boletas-opciones { width: 100%; }
+        #boletas-listado .boletas-opciones > summary { list-style: none; cursor: pointer; }
+        #boletas-listado .boletas-opciones > summary::-webkit-details-marker { display: none; }
+        #boletas-listado .boletas-opciones-enlaces { display: grid; gap: .45rem; padding-top: .8rem; }
+        #boletas-listado .boletas-opciones-enlaces a {
+            display: flex;
+            align-items: center;
+            gap: .5rem;
+            padding: .55rem .7rem;
+            border: 1px solid #bfdbfe;
+            border-radius: 9px;
+            background: #eff6ff;
+            color: #1d4ed8;
+            font-size: .8rem;
+            text-decoration: none;
+            overflow-wrap: anywhere;
+        }
+        #boletas-listado .boletas-opciones-enlaces a:hover { background: #dbeafe; }
+        #boletas-listado .boletas-paginacion { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; }
+        #boletas-listado .boletas-paginacion-info { font-size: .78rem; color: #64748b; }
+    </style>
+@endpush
 
 @section('content')
-    <style>
-        #boletas-evaluacion { --b-azul:#1e3a8a; --b-acento:#3b82f6; --b-borde:#e4eaf3; --b-texto:#243247; --b-suave:#64748b; color:var(--b-texto); }
-        #boletas-evaluacion .be-intro { border-radius:17px; background:linear-gradient(115deg,#4BA7F9 0%,#378DE0 55%,#2E7BCC 100%); padding:23px 27px; color:#fff; box-shadow:0 12px 28px #1e3a8a20; }
-        #boletas-evaluacion .be-eyebrow { font-size:.7rem; letter-spacing:.75px; text-transform:uppercase; font-weight:700; color:#bfdbfe; }
-        #boletas-evaluacion .be-intro h2 { color:#fff; font-size:1.3rem; font-weight:800; margin:6px 0; }
-        #boletas-evaluacion .be-intro p { color:#e2eefd; font-size:.85rem; max-width:650px; margin:0; line-height:1.6; }
-        #boletas-evaluacion .be-periodo { display:inline-flex; gap:7px; align-items:center; max-width:100%; border:1px solid #ffffff47; background:#ffffff1a; border-radius:999px; padding:8px 12px; font-size:.78rem; font-weight:700; overflow-wrap:anywhere; }
-        #boletas-evaluacion .be-help { border:1px solid #ffffff80; color:#fff; background:#ffffff15; font-size:.78rem; border-radius:999px; padding:8px 13px; }
-        #boletas-evaluacion .be-help:hover { background:#ffffff30; color:#fff; }
-        #boletas-evaluacion .be-panel { background:#fff; border:1px solid var(--b-borde); border-radius:17px; box-shadow:0 5px 22px #1e3a8a09; overflow:hidden; }
-        #boletas-evaluacion .be-panel-head { padding:19px 22px 15px; border-bottom:1px solid #edf1f7; display:flex; justify-content:space-between; align-items:center; gap:12px; }
-        #boletas-evaluacion .be-panel-head h3 { font-size:.98rem; font-weight:800; color:var(--b-azul); margin:0 0 3px; }
-        #boletas-evaluacion .be-panel-head p { color:var(--b-suave); font-size:.79rem; margin:0; }
-        #boletas-evaluacion .be-panel-body { padding:20px 22px; }
-        #boletas-evaluacion .form-label { color:#334155; font-weight:700; font-size:.78rem; margin-bottom:7px; }
-        #boletas-evaluacion .form-select { font-size:.84rem; border:1px solid #dce5f0; border-radius:10px; min-height:43px; }
-        #boletas-evaluacion .form-select:focus { box-shadow:0 0 0 .2rem #3b82f61c; border-color:#93c5fd; }
-        #boletas-evaluacion .be-btn { min-height:42px; border-radius:10px; font-size:.82rem; font-weight:700; padding:9px 14px; }
-        #boletas-evaluacion .be-btn-primary { background:#2563eb; border:1px solid #2563eb; color:#fff; }
-        #boletas-evaluacion .be-btn-primary:hover { background:#1d4ed8; color:#fff; }
-        #boletas-evaluacion .be-count { display:inline-flex; gap:8px; align-items:center; background:#eff6ff; color:#1d4ed8; font-size:.78rem; border-radius:999px; padding:7px 12px; font-weight:750; }
-        #boletas-evaluacion .be-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; padding:16px; }
-        #boletas-evaluacion .be-card { position:relative; display:flex; flex-direction:column; min-width:0; min-height:172px; padding:16px; background:#fff; border:1px solid #dde6f2; border-radius:15px; box-shadow:0 1px 3px #0000000d; transition:transform .2s,box-shadow .2s,border-color .2s; }
-        #boletas-evaluacion .be-card:hover { transform:translateY(-3px); box-shadow:0 10px 20px #1e3a8a16; border-color:#c9dbf2; }
-        #boletas-evaluacion .be-person { display:flex; align-items:flex-start; gap:10px; padding-right:32px; margin-bottom:12px; min-width:0; }
-        #boletas-evaluacion .be-avatar { flex:0 0 38px; width:38px; height:38px; display:grid; place-items:center; border-radius:11px; background:#eef5ff; color:#378DE0; font-size:1.05rem; }
-        #boletas-evaluacion .be-person-main { min-width:0; }
-        #boletas-evaluacion .be-student { color:#1e3a8a; font-size:.97rem; font-weight:800; line-height:1.3; overflow-wrap:anywhere; margin:0 0 2px; }
-        #boletas-evaluacion .be-subtitle { color:#64748b; font-size:.74rem; }
-        #boletas-evaluacion .be-tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
-        #boletas-evaluacion .be-tag { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:30px; border:1px solid #bfdbfe; background:#eff6ff; color:#1d4ed8; font-size:.71rem; font-weight:700; max-width:100%; overflow-wrap:anywhere; }
-        #boletas-evaluacion .be-tag-level { background:#eafaf1; border-color:#86efac; color:#047857; }
-        #boletas-evaluacion .be-info { display:grid; gap:7px; font-size:.76rem; margin-top:auto; }
-        #boletas-evaluacion .be-info-line { display:flex; align-items:flex-start; gap:7px; color:#64748b; min-width:0; overflow-wrap:anywhere; }
-        #boletas-evaluacion .be-info-line > i { flex:0 0 17px; width:17px; color:#4b99e7; }
-        #boletas-evaluacion .be-info-line strong { color:#334155; font-weight:650; }
-        #boletas-evaluacion .be-actions { margin-top:auto; }
-        #boletas-evaluacion .be-actions[open] { border-top:1px solid #eaf0f7; margin-top:12px; padding-top:10px; }
-        #boletas-evaluacion .be-actions > summary { position:absolute; top:15px; right:15px; display:grid; place-items:center; width:32px; height:32px; border:1px solid #3b82f6; border-radius:50%; color:#2563eb; background:#fff; cursor:pointer; list-style:none; font-size:.88rem; transition:background .2s,color .2s; }
-        #boletas-evaluacion .be-actions > summary::-webkit-details-marker { display:none; }
-        #boletas-evaluacion .be-actions > summary:hover, #boletas-evaluacion .be-actions[open] > summary { background:#378DE0; color:#fff; }
-        #boletas-evaluacion .be-actions > summary:focus-visible { outline:3px solid #93c5fd; outline-offset:3px; }
-        #boletas-evaluacion .be-actions-content { display:grid; gap:9px; padding-top:6px; }
-        #boletas-evaluacion .be-action-title { font-size:.8rem; font-weight:750; color:#1e3a8a; }
-        #boletas-evaluacion .be-action-description { font-size:.74rem; color:#64748b; line-height:1.45; }
-        #boletas-evaluacion .be-download { display:inline-flex; align-items:center; justify-content:center; gap:8px; width:100%; text-decoration:none; border:1px solid #bfdbfe; border-radius:9px; padding:10px 13px; background:#eff6ff; color:#1d4ed8; font-size:.81rem; font-weight:750; transition:background .2s,border-color .2s; }
-        #boletas-evaluacion .be-download:hover { background:#dbeafe; border-color:#93c5fd; color:#1e40af; }
-        #boletas-evaluacion .be-empty { text-align:center; padding:44px 18px; color:#64748b; }
-        #boletas-evaluacion .be-empty-icon { width:64px; height:64px; display:grid; place-items:center; background:#eff6ff; color:#3b82f6; border-radius:19px; margin:0 auto 15px; font-size:1.75rem; }
-        #boletas-evaluacion .be-empty h3 { font-size:.99rem; color:#334155; font-weight:800; margin-bottom:7px; }
-        #boletas-evaluacion .be-empty p { margin:0 auto; max-width:425px; font-size:.81rem; line-height:1.6; }
-        #boletas-evaluacion .be-caption { color:#8290a4; font-size:.75rem; }
-        #beAyudaModal .modal-content { border:0; border-radius:17px; overflow:hidden; }
-        #beAyudaModal .modal-header { background:#1e3a8a; color:#fff; padding:17px 21px; }
-        #beAyudaModal .modal-title { font-size:1rem; font-weight:800; }
-        #beAyudaModal .be-step { display:flex; align-items:flex-start; gap:12px; margin-bottom:18px; }
-        #beAyudaModal .be-step-num { width:28px; height:28px; flex:0 0 28px; background:#eff6ff; color:#1d4ed8; border-radius:9px; display:grid; place-items:center; font-weight:800; font-size:.76rem; }
-        #beAyudaModal .be-step strong { font-size:.84rem; color:#1e3a8a; }
-        #beAyudaModal .be-step p { font-size:.79rem; color:#64748b; margin:2px 0 0; }
-        @media (max-width:1199.98px) { #boletas-evaluacion .be-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-        @media (max-width:767.98px) { #boletas-evaluacion .be-grid { grid-template-columns:1fr; } }
-        @media (max-width:767.98px) { #boletas-evaluacion .be-intro { padding:19px; } #boletas-evaluacion .be-panel-head { padding:16px; } #boletas-evaluacion .be-panel-body { padding:17px; } #boletas-evaluacion .be-grid { padding:15px; gap:12px; } }
-        @media (prefers-reduced-motion:reduce) { #boletas-evaluacion .be-card { transition:none; } #boletas-evaluacion .be-card:hover { transform:none; } }
-    </style>
-
-    <div id="boletas-evaluacion">
-        <section class="be-intro mb-4" aria-label="Consulta de boletas">
-            <div class="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3">
-                <div>
-                    <span class="be-eyebrow"><i class="bi bi-mortarboard me-1"></i> La Asunción de María · Secretaría</span>
-                    <h2>Consulta y emisión de boletas</h2>
-                    <p>Localiza las inscripciones por catequista, nivel o grupo y genera el documento de evaluación de cada alumno.</p>
-                </div>
-                <div class="d-flex flex-wrap align-items-center gap-2">
-                    <span class="be-periodo"><i class="bi bi-calendar-event"></i> {{ session('periodo_activo_nombre', 'Periodo no seleccionado') }}</span>
-                    <button type="button" class="be-help" data-bs-toggle="modal" data-bs-target="#beAyudaModal"><i class="bi bi-question-circle me-1"></i> Cómo generar</button>
-                </div>
+    <div class="gu-wrap lst-wrap" id="boletas-listado">
+        {{-- Igual distribución de las cuatro tarjetas de Gestión de alumnos. --}}
+        <x-listado.resumen etiqueta="Resumen de boletas">
+            <div class="gu-stat gu-blue boletas-resumen-no-link" aria-label="Alumnos encontrados: {{ $totalEncontrados }}">
+                <span class="gu-stat-icon"><i class="bi bi-people-fill" aria-hidden="true"></i></span>
+                <span class="gu-stat-info">
+                    <span class="gu-stat-title">Alumnos encontrados</span>
+                    <strong class="gu-stat-value">{{ number_format($totalEncontrados) }}</strong>
+                </span>
             </div>
-        </section>
-
-        <section class="be-panel mb-4" aria-labelledby="be-filtros-titulo">
-            <div class="be-panel-head">
-                <div>
-                    <h3 id="be-filtros-titulo"><i class="bi bi-funnel me-2"></i>Filtros de búsqueda</h3>
-                    <p>Selecciona uno o varios criterios para encontrar las boletas.</p>
-                </div>
-                <span class="d-none d-sm-inline be-caption"><i class="bi bi-sliders2 me-1"></i> Búsqueda personalizada</span>
+            <div class="gu-stat gu-green boletas-resumen-no-link">
+                <span class="gu-stat-icon"><i class="bi bi-person-check-fill" aria-hidden="true"></i></span>
+                <span class="gu-stat-info">
+                    <span class="gu-stat-title">Catequistas disponibles</span>
+                    <strong class="gu-stat-value">{{ number_format($catequistas->count()) }}</strong>
+                </span>
             </div>
-            <div class="be-panel-body">
-                <form method="GET" action="{{ route($route_name) }}" class="row g-3 align-items-end">
-                    <div class="col-12 col-md-6 col-xl-3">
-                        <label for="be-catequista" class="form-label">Catequista</label>
-                        <select id="be-catequista" name="catequista_id" class="form-select">
-                            <option value="">Todos los catequistas</option>
-                            @foreach($catequistas as $cat)
-                                <option value="{{ $cat->id }}" @selected((string)$catequistaFiltro === (string)$cat->id)>{{ $cat->name }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="col-12 col-md-6 col-xl-3">
-                        <label for="be-nivel" class="form-label">Nivel</label>
-                        <select id="be-nivel" name="nivel_id" class="form-select">
-                            <option value="">Todos los niveles</option>
-                            @foreach($niveles as $niv)
-                                <option value="{{ $niv->id }}" @selected((string)$nivelFiltro === (string)$niv->id)>{{ $niv->nivel }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="col-12 col-md-6 col-xl-3">
-                        <label for="be-grupo" class="form-label">Grupo</label>
-                        <select id="be-grupo" name="grupo_id" class="form-select">
-                            <option value="">Todos los grupos</option>
-                            @foreach($gruposDisponibles as $grp)
-                                <option value="{{ $grp->id }}" @selected((string)$grupoFiltro === (string)$grp->id)>{{ $grp->nombre }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="col-12 col-md-6 col-xl-3 d-flex gap-2">
-                        <button type="submit" class="btn be-btn be-btn-primary flex-grow-1"><i class="bi bi-search me-1"></i> Buscar</button>
-                        <a href="{{ route($route_name) }}" class="btn btn-outline-secondary be-btn d-inline-flex align-items-center justify-content-center" title="Restablecer filtros" aria-label="Restablecer filtros"><i class="bi bi-arrow-counterclockwise"></i></a>
-                    </div>
-                </form>
+            <div class="gu-stat gu-orange boletas-resumen-no-link">
+                <span class="gu-stat-icon"><i class="bi bi-mortarboard-fill" aria-hidden="true"></i></span>
+                <span class="gu-stat-info">
+                    <span class="gu-stat-title">Niveles disponibles</span>
+                    <strong class="gu-stat-value">{{ number_format($niveles->count()) }}</strong>
+                </span>
             </div>
-        </section>
+            <div class="gu-stat gu-red boletas-resumen-no-link">
+                <span class="gu-stat-icon"><i class="bi bi-diagram-3-fill" aria-hidden="true"></i></span>
+                <span class="gu-stat-info">
+                    <span class="gu-stat-title">Grupos disponibles</span>
+                    <strong class="gu-stat-value">{{ number_format($gruposDisponibles->count()) }}</strong>
+                </span>
+            </div>
+        </x-listado.resumen>
 
-        @if($hayFiltros)
-            <section class="be-panel mb-4" aria-labelledby="be-resultados-titulo">
-                <div class="be-panel-head">
-                    <div>
-                        <h3 id="be-resultados-titulo"><i class="bi bi-file-earmark-text me-2"></i>Alumnos encontrados</h3>
-                        <p>Tarjetas compactas: consulta los datos y utiliza el ícono PDF para generar la boleta.</p>
-                    </div>
-                    <span class="be-count"><i class="bi bi-people"></i> {{ number_format($totalEncontrados) }} {{ $totalEncontrados === 1 ? 'resultado' : 'resultados' }}</span>
-                </div>
-                @if($alumnos->isEmpty())
-                    <div class="be-empty">
-                        <div class="be-empty-icon"><i class="bi bi-search"></i></div>
-                        <h3>No se encontraron alumnos</h3>
-                        <p>Prueba con otro catequista, nivel o grupo. Solo se muestran inscripciones con asignación válida en el mismo grupo, periodo y comunidad del alumno. Si falta un alumno, solicita a Secretaría revisar su inscripción y asignación.</p>
-                        <a href="{{ route($route_name) }}" class="btn btn-outline-primary btn-sm rounded-pill px-3 mt-3">Limpiar filtros</a>
-                    </div>
-                @else
-                    <div class="be-grid">
-                        @foreach($alumnos as $insc)
-                            @php
-                                $nombreAlumno = trim(implode(' ', array_filter([
-                                    $insc->alumno?->apellido_paterno,
-                                    $insc->alumno?->apellido_materno,
-                                    $insc->alumno?->nombre,
-                                ]))) ?: 'Nombre no disponible';
-                            @endphp
-                            <article class="be-card">
-                                <div class="be-person">
-                                    <span class="be-avatar"><i class="bi bi-person-fill" aria-hidden="true"></i></span>
-                                    <div class="be-person-main">
-                                        <h4 class="be-student">{{ $nombreAlumno }}</h4>
-                                        <span class="be-subtitle">Alumno inscrito</span>
-                                    </div>
-                                </div>
-                                <div class="be-tags">
-                                    <span class="be-tag"><i class="bi bi-collection" aria-hidden="true"></i>{{ $insc->grupo?->nombre ?? 'Sin grupo' }}</span>
-                                    <span class="be-tag be-tag-level"><i class="bi bi-layers" aria-hidden="true"></i>{{ $insc->asignacion?->nivel?->nivel ?? 'Seleccionar nivel' }}</span>
-                                </div>
-                                <div class="be-info">
-                                    <div class="be-info-line"><i class="bi bi-person-workspace" aria-hidden="true"></i><span>Catequista: <strong>{{ $insc->asignacion?->catequista?->name ?? 'Varias asignaciones disponibles' }}</strong></span></div>
-                                </div>
-                                <details class="be-actions">
-                                    <summary title="Generar boleta" aria-label="Opciones para generar boleta de {{ $nombreAlumno }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i></summary>
-                                    <div class="be-actions-content">
-                                        <span class="be-action-title"><i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Generar boleta</span>
-                                        <span class="be-action-description">Abre el documento de evaluación de este alumno en una nueva pestaña.</span>
-                                        @if($insc->opcionesBoleta->count() > 1)
-                                            <form method="GET" action="{{ route($route_generar, $insc->id) }}" target="_blank" rel="noopener noreferrer">
-                                                <label class="small" for="boleta-asignacion-{{ $insc->id }}">Nivel y catequista</label>
-                                                <select id="boleta-asignacion-{{ $insc->id }}" name="asignacion_id" class="form-select form-select-sm mb-2" required>
-                                                    <option value="">Selecciona una asignación</option>
-                                                    @foreach($insc->opcionesBoleta as $option)
-                                                        <option value="{{ $option->id }}">{{ $option->nivel->nivel }} · {{ $option->catequista->name }}</option>
-                                                    @endforeach
-                                                </select>
-                                                <button type="submit" class="be-download">Abrir boleta</button>
-                                            </form>
-                                        @else
-                                        <a class="be-download" href="{{ route($route_generar, ['inscripcion' => $insc->id, 'asignacion_id' => $insc->asignacion->id]) }}" target="_blank" rel="noopener noreferrer" aria-label="Generar boleta PDF de {{ $nombreAlumno }}">
-                                            <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Generar PDF <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
-                                        </a>
-                                        @endif
-                                    </div>
-                                </details>
-                            </article>
-                        @endforeach
-                    </div>
-                    @if(method_exists($alumnos, 'links'))
-                        <div class="px-3 pb-3">{{ $alumnos->withQueryString()->links() }}</div>
-                    @endif
-                @endif
-            </section>
-        @else
-            <div class="be-panel mb-4">
-                <div class="be-empty">
-                    <div class="be-empty-icon"><i class="bi bi-funnel"></i></div>
-                    <h3>Prepara tu consulta</h3>
-                    <p>Elige al menos un catequista, nivel o grupo y presiona <strong>Buscar</strong> para mostrar las inscripciones disponibles.</p>
-                </div>
+        @if($errors->any())
+            <div class="alert alert-danger" role="alert">
+                <strong>Revisa los filtros seleccionados.</strong>
+                <ul class="mb-0 mt-2">
+                    @foreach($errors->all() as $error)
+                        <li>{{ $error }}</li>
+                    @endforeach
+                </ul>
             </div>
         @endif
-    </div>
 
-    <div class="modal fade" id="beAyudaModal" tabindex="-1" aria-labelledby="beAyudaModalTitulo" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-sm">
-            <div class="modal-content shadow">
-                <div class="modal-header">
-                    <h2 class="modal-title" id="beAyudaModalTitulo"><i class="bi bi-info-circle me-2"></i>Cómo generar una boleta</h2>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-                </div>
-                <div class="modal-body p-4">
-                    <div class="be-step"><span class="be-step-num">1</span><div><strong>Filtra los registros</strong><p>Selecciona un catequista, nivel o grupo.</p></div></div>
-                    <div class="be-step"><span class="be-step-num">2</span><div><strong>Encuentra al alumno</strong><p>Revisa su nombre, grupo, nivel y catequista; después abre el ícono PDF.</p></div></div>
-                    <div class="be-step mb-0"><span class="be-step-num">3</span><div><strong>Genera el PDF</strong><p>Presiona «Generar PDF» para abrir la boleta en una nueva pestaña.</p></div></div>
-                </div>
-                <div class="modal-footer border-0 pt-0 px-4 pb-4"><button type="button" class="btn btn-primary btn-sm rounded-pill px-4" data-bs-dismiss="modal">Entendido</button></div>
+        {{-- La insignia superior coincide con la de Alumnos, pero identifica este módulo. --}}
+        <x-listado.filtros :action="route($rutaBoletas)" :limpiar="route($rutaBoletas)" :insignia="$etiquetaFiltro"
+                           descripcion="Filtra por catequista, nivel o grupo para localizar alumnos y generar sus boletas.">
+            <div class="col-12 col-lg-3">
+                <label for="boletas-buscar" class="form-label small fw-semibold mb-1">Buscar alumno</label>
+                <input id="boletas-buscar" name="buscar" type="search" maxlength="100"
+                       value="{{ $buscarBoleta }}" class="form-control" placeholder="Nombre, apellido o grupo...">
             </div>
-        </div>
+            <div class="col-6 col-md-4 col-lg-2">
+                <label for="boletas-catequista" class="form-label small fw-semibold mb-1">Catequista</label>
+                <select id="boletas-catequista" name="catequista_id" class="form-select">
+                    <option value="">Todos</option>
+                    @foreach($catequistas as $cat)
+                        <option value="{{ $cat->id }}" @selected((string) $catequistaFiltro === (string) $cat->id)>{{ $cat->name }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-6 col-md-4 col-lg-2">
+                <label for="boletas-nivel" class="form-label small fw-semibold mb-1">Nivel</label>
+                <select id="boletas-nivel" name="nivel_id" class="form-select">
+                    <option value="">Todos</option>
+                    @foreach($niveles as $niv)
+                        <option value="{{ $niv->id }}" @selected((string) $nivelFiltro === (string) $niv->id)>{{ $niv->nivel }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-6 col-md-4 col-lg-2">
+                <label for="boletas-grupo" class="form-label small fw-semibold mb-1">Grupo</label>
+                <select id="boletas-grupo" name="grupo_id" class="form-select">
+                    <option value="">Todos</option>
+                    @foreach($gruposDisponibles as $grp)
+                        <option value="{{ $grp->id }}" @selected((string) $grupoFiltro === (string) $grp->id)>{{ $grp->nombre }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-6 col-md-4 col-lg-1">
+                <label for="boletas-per-page" class="form-label small fw-semibold mb-1">Por página</label>
+                <select id="boletas-per-page" name="per_page" class="form-select">
+                    @foreach([10, 25, 50, 100] as $cantidad)
+                        <option value="{{ $cantidad }}" @selected($porPagina === $cantidad)>{{ $cantidad }}</option>
+                    @endforeach
+                </select>
+            </div>
+        </x-listado.filtros>
+
+        <x-listado.resultados titulo="Alumnos para boletas" :total="$totalEncontrados" unidad="alumno" unidades="alumnos"
+                              ayuda="Selecciona «Generar boleta» para abrir el PDF del alumno.">
+            @if(!$hayFiltros)
+                <x-listado.vacio titulo="Selecciona un filtro para comenzar"
+                                 texto="Elige al menos un catequista, nivel o grupo y presiona Buscar para mostrar alumnos del periodo actual." />
+            @elseif($totalEncontrados === 0)
+                <x-listado.vacio titulo="No se encontraron alumnos"
+                                 texto="Prueba con otros filtros o limpia la búsqueda para consultar de nuevo." />
+            @else
+                <div class="gu-grid">
+                    @foreach($boletasPagina as $inscripcion)
+                        @php
+                            $alumno = $inscripcion->alumno;
+                            $nombreAlumno = trim(implode(' ', array_filter([
+                                $alumno?->nombre,
+                                $alumno?->apellido_paterno,
+                                $alumno?->apellido_materno,
+                            ]))) ?: 'Nombre no disponible';
+
+                            // Conservar la asignación concreta al generar el PDF.
+                            $asignacionesBoleta = $inscripcion->relationLoaded('asignacionesBoleta')
+                                ? $inscripcion->asignacionesBoleta
+                                : collect();
+                            if ($asignacionesBoleta->isEmpty() && $inscripcion->asignacion) {
+                                $asignacionesBoleta = collect([$inscripcion->asignacion]);
+                            }
+                            $asignacionUnica = $asignacionesBoleta->count() === 1 ? $asignacionesBoleta->first() : null;
+                            $nivelTexto = $asignacionUnica?->nivel?->nivel
+                                ?? ($asignacionesBoleta->count() > 1 ? 'Varias asignaciones' : 'Sin nivel');
+                            $catequistaTexto = $asignacionUnica?->catequista?->name
+                                ?? ($asignacionesBoleta->count() > 1 ? 'Varios catequistas' : 'Sin catequista');
+                        @endphp
+
+                        <x-listado.tarjeta :titulo="$nombreAlumno" subtitulo="Inscripción del periodo actual" data-inscripcion="{{ $inscripcion->id }}">
+                            <x-slot:insignias>
+                                <x-listado.insignia icono="bi-collection">Grupo: {{ $inscripcion->grupo?->nombre ?? 'Sin grupo' }}</x-listado.insignia>
+                                <x-listado.insignia tono="gu-approved" icono="bi-mortarboard">{{ $nivelTexto }}</x-listado.insignia>
+                            </x-slot:insignias>
+                            <x-slot:datos>
+                                <x-listado.dato icono="bi-person-workspace">Catequista: <strong>{{ $catequistaTexto }}</strong></x-listado.dato>
+                            </x-slot:datos>
+
+                            @if($asignacionUnica)
+                                <a class="gu-card-edit" href="{{ route($rutaGenerar, $inscripcion->id) }}?asignacion_id={{ $asignacionUnica->id }}"
+                                   target="_blank" rel="noopener noreferrer" title="Generar boleta" aria-label="Generar boleta PDF de {{ $nombreAlumno }}">
+                                    <i class="bi bi-file-earmark-pdf-fill" aria-hidden="true"></i>
+                                </a>
+                            @endif
+
+                            <div class="gu-card-actions boletas-card-actions">
+                                @if($asignacionUnica)
+                                    <a class="btn btn-sm btn-outline-primary"
+                                       href="{{ route($rutaGenerar, $inscripcion->id) }}?asignacion_id={{ $asignacionUnica->id }}"
+                                       target="_blank" rel="noopener noreferrer">
+                                        <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Generar boleta
+                                    </a>
+                                @elseif($asignacionesBoleta->isNotEmpty())
+                                    <details class="boletas-opciones">
+                                        <summary class="btn btn-sm btn-outline-primary">
+                                            <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Elegir boleta
+                                            <i class="bi bi-chevron-down ms-1" aria-hidden="true"></i>
+                                        </summary>
+                                        <div class="boletas-opciones-enlaces">
+                                            @foreach($asignacionesBoleta as $asignacionBoleta)
+                                                <a href="{{ route($rutaGenerar, $inscripcion->id) }}?asignacion_id={{ $asignacionBoleta->id }}"
+                                                   target="_blank" rel="noopener noreferrer">
+                                                    <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                                                    {{ $asignacionBoleta->grupo?->nombre ?? $inscripcion->grupo?->nombre ?? 'Grupo' }}
+                                                    · {{ $asignacionBoleta->nivel?->nivel ?? 'Nivel por confirmar' }}
+                                                </a>
+                                            @endforeach
+                                        </div>
+                                    </details>
+                                @else
+                                    <span class="small text-muted">Sin asignación válida para generar una boleta.</span>
+                                @endif
+                            </div>
+                        </x-listado.tarjeta>
+                    @endforeach
+                </div>
+
+                <div class="boletas-paginacion mt-3">
+                    <span class="boletas-paginacion-info">Mostrando {{ $inicioPagina }}–{{ $finPagina }} de {{ $totalEncontrados }} alumnos</span>
+                    @if($totalPaginas > 1)
+                        <nav class="d-flex align-items-center gap-2" aria-label="Páginas de boletas">
+                            @if($paginaActual > 1)
+                                <a class="btn btn-outline-secondary btn-sm" href="{{ request()->fullUrlWithQuery(['pagina_boletas' => $paginaActual - 1]) }}">
+                                    <i class="bi bi-chevron-left" aria-hidden="true"></i> Anterior
+                                </a>
+                            @endif
+                            <span class="small text-muted">Página {{ $paginaActual }} de {{ $totalPaginas }}</span>
+                            @if($paginaActual < $totalPaginas)
+                                <a class="btn btn-outline-secondary btn-sm" href="{{ request()->fullUrlWithQuery(['pagina_boletas' => $paginaActual + 1]) }}">
+                                    Siguiente <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                                </a>
+                            @endif
+                        </nav>
+                    @endif
+                </div>
+            @endif
+        </x-listado.resultados>
+
+        <p class="gu-note mt-3">
+            <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+            Los indicadores muestran conteos de los datos disponibles para la vista. La búsqueda por nombre se aplica sobre los resultados de catequista, nivel o grupo.
+        </p>
     </div>
 @endsection

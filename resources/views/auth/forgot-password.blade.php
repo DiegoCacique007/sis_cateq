@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Recuperar Contraseña | Parroquia La Asunción de María</title>
 
+    {{-- Favicon de La Asunción de María (v=3 evita reutilizar el ícono anterior en caché) --}}
+    <link rel="icon" type="image/png" href="{{ asset('logos/logo_asuncion_de_maria.png') }}?v=3">
+    <link rel="shortcut icon" type="image/png" href="{{ asset('logos/logo_asuncion_de_maria.png') }}?v=3">
     {{-- Bootstrap & Icons --}}
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css">
@@ -103,15 +106,20 @@
         }
 
         .logo-container{
-            width: 70px; height: 70px;
+            width: 120px; height: 120px;
             display: flex; align-items: center; justify-content: center;
-            border-radius: 50%;
-            background: rgba(255,255,255,0.1);
-            border: 1px solid rgba(255,255,255,0.2);
             margin-bottom: 20px;
-            font-size: 2rem;
-            backdrop-filter: blur(5px);
+            background: transparent;
+            border: none;
+            border-radius: 0;
+            box-shadow: none;
+            backdrop-filter: none;
             z-index: 2;
+        }
+        .logo-container img{
+            width: 100%; height: 100%;
+            object-fit: contain;
+            display: block;
         }
 
         .system-name{
@@ -269,7 +277,7 @@
             .card-horizontal{ flex-direction: column; max-height: none; width: 100%; }
             .brand-panel{ padding: 30px 20px; flex: none; }
             .system-name { font-size: 1.3rem; }
-            .logo-container { width: 50px; height: 50px; font-size: 1.5rem; margin-bottom: 15px; }
+            .logo-container { width: 90px; height: 90px; margin-bottom: 15px; }
             .form-panel { padding: 40px 20px 30px; }
             .btn-back { top: 15px; left: 20px; }
             .form-title { margin-top: 10px; }
@@ -283,7 +291,7 @@
 
         <div class="brand-panel">
             <div class="logo-container">
-                <i class="bi bi-key-fill"></i>
+                <img src="{{ asset('logos/logo_asuncion_de_maria.png') }}" alt="Logo de la Parroquia La Asunción de María">
             </div>
             <h1 class="system-name">Parroquia La Asunción de María</h1>
             <p class="system-desc">Sistema Integral de Gestión Parroquial. Recupere el acceso a su cuenta.</p>

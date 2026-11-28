@@ -1,361 +1,187 @@
-@extends('layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
+
+@php
+    $esSecretaria = auth()->check() && auth()->user()->role === 'secretaria';
+    $rutaListado = 'secretaria.unidades.index';
+@endphp
 
 @section('title', 'Unidades - Secretaría')
-@section('header_title', 'Gestión de Unidades')
+@section('header_title', 'Unidades')
+@section('header_subtitle', 'Registro, búsqueda y administración de unidades por nivel de catequesis.')
+
+@section('header_actions')
+    @if($esSecretaria)
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCrear">
+            <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva unidad
+        </button>
+    @endif
+@endsection
 
 @section('content')
-    <style>
-        .unidades-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-            gap: 1.5rem;
-            padding: 1.5rem;
-        }
+    @php
+        // Los filtros y la paginación siguen siendo los que ya procesa el controlador.
+        $busquedaEntrada = request()->query('search', '');
+        $search = is_string($busquedaEntrada) ? trim($busquedaEntrada) : '';
+        $perPageEntrada = request()->query('per_page', 25);
+        $perPage = is_scalar($perPageEntrada) && in_array((int) $perPageEntrada, [10, 25, 50, 100], true)
+            ? (int) $perPageEntrada : 25;
+        $periodoActivoId = session('periodo_activo_id');
+        $resumen = [];
 
-        .unidad-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 0.75rem;
-            padding: 1.25rem;
-            position: relative;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-            transition: all 0.3s ease;
-            font-family: 'Inter', 'Segoe UI', 'Roboto', sans-serif;
-            display: flex;
-            flex-direction: column;
-            min-height: 170px;
-        }
+        // Conteos generales, independientes de la búsqueda y la página actual.
+        // No se deduplican unidades por nombre: cada unidad pertenece a su propio nivel.
+        if ($esSecretaria) {
+            $unidadesBase = \Illuminate\Support\Facades\DB::table('unidades')
+                ->whereNull('unidades.deleted_at');
+            $totalUnidades = (clone $unidadesBase)->count();
 
-        .unidad-card:hover {
-            transform: translateY(-4px);
-            box-shadow:
-                0 10px 15px -3px rgba(30, 58, 138, 0.10),
-                0 4px 6px -2px rgba(30, 58, 138, 0.05);
-        }
+            $nivelesConUnidades = \Illuminate\Support\Facades\DB::table('niveles')
+                ->whereNull('niveles.deleted_at')
+                ->whereExists(function ($query) {
+                    $query->selectRaw('1')
+                        ->from('unidades')
+                        ->whereColumn('unidades.nivel_id', 'niveles.id')
+                        ->whereNull('unidades.deleted_at');
+                })
+                ->count();
 
-        .unidad-card .card-header-content {
-            margin-bottom: 1rem;
-            padding-right: 4.5rem;
-        }
+            $unidadesConEvaluaciones = $periodoActivoId
+                ? (clone $unidadesBase)->whereExists(function ($query) use ($periodoActivoId) {
+                    $query->selectRaw('1')
+                        ->from('evaluaciones')
+                        ->whereColumn('evaluaciones.unidad_id', 'unidades.id')
+                        ->where('evaluaciones.periodo_id', $periodoActivoId)
+                        ->whereNull('evaluaciones.deleted_at');
+                })->count()
+                : null;
 
-        .unidad-card .unidad-name {
-            color: #1e3a8a;
-            font-weight: 700;
-            font-size: 1.08rem;
-            margin: 0 0 0.25rem 0;
-            line-height: 1.25;
+            $resumen = [
+                ['titulo' => 'Todas las unidades', 'valor' => $totalUnidades, 'icono' => 'bi-journals', 'color' => 'gu-blue'],
+                ['titulo' => 'Niveles con unidades', 'valor' => $nivelesConUnidades, 'icono' => 'bi-layers-fill', 'color' => 'gu-green'],
+                ['titulo' => 'Con evaluaciones en el periodo', 'valor' => $unidadesConEvaluaciones, 'icono' => 'bi-clipboard-check-fill', 'color' => 'gu-orange'],
+                ['titulo' => 'Sin evaluaciones en el periodo', 'valor' => $unidadesConEvaluaciones === null ? null : max(0, $totalUnidades - $unidadesConEvaluaciones), 'icono' => 'bi-clipboard-x', 'color' => 'gu-red'],
+            ];
         }
+    @endphp
 
-        .unidad-card .unidad-subtitle {
-            color: #64748b;
-            font-weight: 400;
-            font-size: 0.875rem;
-            display: block;
-        }
+    <div class="gu-wrap lst-wrap">
+        @if($esSecretaria)
+            <x-listado.resumen etiqueta="Resumen de unidades">
+                @foreach($resumen as $indicador)
+                    <div class="gu-stat {{ $indicador['color'] }}">
+                        <span class="gu-stat-icon"><i class="bi {{ $indicador['icono'] }}" aria-hidden="true"></i></span>
+                        <span class="gu-stat-info">
+                            <span class="gu-stat-title">{{ $indicador['titulo'] }}</span>
+                            <strong class="gu-stat-value">{{ $indicador['valor'] === null ? '—' : number_format($indicador['valor']) }}</strong>
+                        </span>
+                    </div>
+                @endforeach
+            </x-listado.resumen>
+        @endif
 
-        .unidad-card .card-body-content {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-top: auto;
-        }
-
-        .unidad-card .info-badge {
-            border-radius: 9999px;
-            padding: 0.25rem 0.75rem;
-            font-size: 0.85rem;
-            font-weight: 400;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-        }
-
-        .unidad-card .level-badge {
-            background-color: #ecfdf5;
-            color: #059669;
-            border: 1px solid #10b981;
-        }
-
-        .unidad-card .number-badge {
-            background-color: #f0f9ff;
-            color: #0284c7;
-            border: 1px solid #0284c7;
-        }
-
-        .unidad-card .unit-badge {
-            background-color: #eef2ff;
-            color: #2563eb;
-            border: 1px solid #3b82f6;
-        }
-
-        .unidad-card .card-actions {
-            position: absolute;
-            top: 1.25rem;
-            right: 1.25rem;
-            display: flex;
-            gap: 0.5rem;
-        }
-
-        .unidad-card .btn-circle {
-            width: 34px;
-            height: 34px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: transparent;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            padding: 0;
-            font-size: 0.9rem;
-        }
-
-        .unidad-card .btn-edit {
-            border: 1px solid #3b82f6;
-            color: #3b82f6;
-        }
-
-        .unidad-card .btn-edit:hover {
-            background-color: #3b82f6;
-            color: #ffffff;
-        }
-
-        .unidad-card .btn-delete {
-            border: 1px solid #ef4444;
-            color: #ef4444;
-        }
-
-        .unidad-card .btn-delete:hover {
-            background-color: #ef4444;
-            color: #ffffff;
-        }
-
-        .empty-state {
-            grid-column: 1 / -1;
-            text-align: center;
-            padding: 3rem;
-            color: #64748b;
-            border: 1px dashed #e2e8f0;
-            border-radius: 0.75rem;
-            background: #ffffff;
-        }
-
-        .empty-state i {
-            font-size: 2.4rem;
-            color: #94a3b8;
-            display: block;
-            margin-bottom: 0.75rem;
-        }
-
-        .module-filter-bar {
-            background: #ffffff;
-        }
-
-        .modal-content {
-            border-radius: 18px;
-        }
-
-        @media (max-width: 768px) {
-            .unidades-grid {
-                grid-template-columns: 1fr;
-                padding: 1rem;
-            }
-        }
-    </style>
-
-    <div class="card card-parroquia module-card border-0 shadow-sm">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div>
-                <h5 class="fw-bold mb-0 module-title">Unidades</h5>
-                <small class="text-muted">Administración de unidades por nivel de catequesis.</small>
+        <x-listado.filtros
+            :action="route($rutaListado)"
+            :limpiar="route($rutaListado)"
+            :insignia="$search !== '' ? 'Unidades filtradas' : 'Todas las unidades'"
+            descripcion="Busca por nivel, número o nombre de la unidad, y elige cuántas mostrar por página.">
+            <div class="col-12 col-md-8 col-lg-8">
+                <label for="buscar-unidad" class="form-label small fw-semibold mb-1">Buscar unidad</label>
+                <input id="buscar-unidad" type="search" name="search" maxlength="100"
+                       class="form-control" value="{{ $search }}"
+                       placeholder="Buscar por nivel, número o unidad...">
             </div>
+            <x-listado.por-pagina :valor="$perPage" />
+        </x-listado.filtros>
 
-            <button class="btn btn-parroquia rounded-pill px-4" data-bs-toggle="modal" data-bs-target="#modalCrear">
-                <i class="bi bi-plus-lg me-1"></i> Nueva unidad
-            </button>
-        </div>
+        <x-listado.resultados
+            :titulo="$search !== '' ? 'Resultados de búsqueda' : 'Todas las unidades'"
+            :total="$registros->total()"
+            unidad="unidad"
+            unidades="unidades"
+            :ayuda="$esSecretaria ? 'Usa el botón del lápiz para cambiar el nivel, número o nombre de la unidad.' : 'Consulta de solo lectura.'">
+            @if($registros->isEmpty())
+                @if($search !== '')
+                    <x-listado.vacio titulo="No encontramos unidades con esos filtros"
+                                     texto="Prueba con otro nombre, número o nivel, o limpia la búsqueda." />
+                @else
+                    <x-listado.vacio titulo="Aún no hay unidades registradas"
+                                     :texto="$esSecretaria ? 'Usa «Nueva unidad» para registrar la primera.' : 'No hay unidades disponibles para consultar.'" />
+                @endif
+            @else
+                <div class="gu-grid">
+                    @foreach($registros as $registro)
+                        @php
+                            $nivelNombre = $registro->nivel_nombre ?? $registro->nivel?->nivel ?? 'Sin nivel';
+                            $tituloUnidad = 'Unidad ' . $registro->numero . ' - ' . $registro->nombre;
+                        @endphp
+                        <x-listado.tarjeta :titulo="$tituloUnidad" :subtitulo="$nivelNombre"
+                                           data-unidad="{{ $registro->id }}">
+                            <x-slot:insignias>
+                                <x-listado.insignia icono="bi-book">Unidad {{ $registro->numero }}</x-listado.insignia>
+                            </x-slot:insignias>
+                            <x-slot:datos>
+                                <x-listado.dato icono="bi-layers">
+                                    Nivel: <strong>{{ $nivelNombre }}</strong>
+                                </x-listado.dato>
+                            </x-slot:datos>
 
-        <div class="card-body border-bottom module-filter-bar">
-            <form method="GET" action="{{ route('secretaria.unidades.index') }}" class="row g-2 align-items-center">
-                <div class="col-md-8">
-                    <input
-                        type="text"
-                        name="search"
-                        value="{{ request('search') }}"
-                        class="form-control"
-                        placeholder="Buscar por nivel, número o unidad..."
-                    >
+                            @if($esSecretaria)
+                                <button type="button" class="gu-card-edit" data-bs-toggle="modal"
+                                        data-bs-target="#modalEditar{{ $registro->id }}"
+                                        aria-label="Editar {{ $tituloUnidad }}" title="Editar">
+                                    <i class="bi bi-pencil-fill" aria-hidden="true"></i>
+                                </button>
+                                <div class="gu-card-actions">
+                                    <form action="{{ route('secretaria.unidades.destroy', $registro->id) }}"
+                                          method="POST" class="js-confirm-form"
+                                          data-confirm-title="¿Eliminar la unidad?"
+                                          data-confirm-text="Se intentará eliminar {{ $tituloUnidad }} del nivel {{ $nivelNombre }}. Si tiene calificaciones u otros registros relacionados, el sistema impedirá eliminarla. Puedes corregir sus datos desde Editar."
+                                          data-confirm-button="Eliminar" data-confirm-danger="1">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">
+                                            <i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar
+                                        </button>
+                                    </form>
+                                </div>
+                            @endif
+                        </x-listado.tarjeta>
+                    @endforeach
                 </div>
+            @endif
+        </x-listado.resultados>
 
-                <div class="col-md-2">
-                    <select name="per_page" class="form-select">
-                        <option value="10" {{ request('per_page') == 10 ? 'selected' : '' }}>10</option>
-                        <option value="25" {{ request('per_page', 25) == 25 ? 'selected' : '' }}>25</option>
-                        <option value="50" {{ request('per_page') == 50 ? 'selected' : '' }}>50</option>
-                        <option value="100" {{ request('per_page') == 100 ? 'selected' : '' }}>100</option>
-                    </select>
-                </div>
+        <div class="gu-pagination">{{ $registros->withQueryString()->links() }}</div>
 
-                <div class="col-md-2 d-grid">
-                    <button class="btn btn-outline-primary">
-                        <i class="bi bi-search me-1"></i> Buscar
-                    </button>
-                </div>
-            </form>
-        </div>
-
-        <div class="unidades-grid">
-            @forelse($registros as $registro)
-                <div class="unidad-card">
-                    <div class="card-actions">
-                        <button
-                            type="button"
-                            class="btn-circle btn-edit"
-                            data-bs-toggle="modal"
-                            data-bs-target="#modalEditar{{ $registro->id }}"
-                            title="Editar"
-                        >
-                            <i class="bi bi-pencil-fill"></i>
-                        </button>
-
-                        <form
-                            action="{{ route('secretaria.unidades.destroy', $registro->id) }}"
-                            method="POST"
-                            class="d-inline js-delete-form"
-                            data-message="Esta acción eliminará la unidad seleccionada. Si tiene datos asociados, no se eliminará."
-                        >
-                            @csrf
-                            @method('DELETE')
-
-                            <button type="submit" class="btn-circle btn-delete" title="Eliminar">
-                                <i class="bi bi-trash-fill"></i>
-                            </button>
-                        </form>
-                    </div>
-
-                    <div class="card-header-content">
-                        <h4 class="unidad-name">
-                            {{ $registro->nombre }}
-                        </h4>
-
-                        <span class="unidad-subtitle">
-                            Unidad del nivel seleccionado
-                        </span>
-                    </div>
-
-                    <div class="card-body-content">
-                        <span class="info-badge level-badge">
-                            <i class="bi bi-layers"></i>
-                            {{ $registro->nivel_nombre ?? $registro->nivel->nivel ?? 'Sin nivel' }}
-                        </span>
-
-                        <span class="info-badge number-badge">
-                            <i class="bi bi-hash"></i>
-                            Unidad {{ $registro->numero }}
-                        </span>
-
-                        <span class="info-badge unit-badge">
-                            <i class="bi bi-book"></i>
-                            Unidad
-                        </span>
-                    </div>
-                </div>
-            @empty
-                <div class="empty-state">
-                    <i class="bi bi-book"></i>
-                    No hay unidades registradas.
-                </div>
-            @endforelse
-        </div>
-
-        <div class="card-footer bg-white">
-            {{ $registros->withQueryString()->links() }}
-        </div>
+        @if($esSecretaria)
+            <p class="gu-note mt-3">
+                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                Los indicadores muestran valores generales antes de aplicar filtros.
+                Las evaluaciones se cuentan según el periodo seleccionado en la barra superior;
+                «—» indica que no hay un periodo seleccionado. Una unidad con evaluaciones relacionadas no se puede eliminar.
+            </p>
+        @endif
     </div>
 
-    <div class="modal fade" id="modalCrear" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered modal-lg">
-            <div class="modal-content border-0 shadow">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Nueva unidad</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-
-                <form action="{{ route('secretaria.unidades.store') }}" method="POST">
-                    @csrf
-
-                    <div class="modal-body row g-3">
-                        <div class="col-md-4">
-                            <label class="form-label">Nivel</label>
-                            <select name="nivel_id" class="form-select" required>
-                                <option value="">Selecciona un nivel</option>
-                                @foreach($niveles as $nivel)
-                                    <option value="{{ $nivel->id }}" {{ old('nivel_id') == $nivel->id ? 'selected' : '' }}>
-                                        {{ $nivel->text ?? $nivel->nivel }}
-                                    </option>
-                                @endforeach
-                            </select>
-                        </div>
-
-                        <div class="col-md-3">
-                            <label class="form-label">Número</label>
-                            <input
-                                type="number"
-                                name="numero"
-                                value="{{ old('numero') }}"
-                                class="form-control"
-                                min="1"
-                                step="1"
-                                required
-                            >
-                        </div>
-
-                        <div class="col-md-5">
-                            <label class="form-label">Nombre de la unidad</label>
-                            <input
-                                type="text"
-                                name="nombre"
-                                value="{{ old('nombre') }}"
-                                class="form-control"
-                                placeholder="Ej. Oraciones básicas"
-                                required
-                            >
-                        </div>
-                    </div>
-
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
-                            Cancelar
-                        </button>
-
-                        <button class="btn btn-parroquia rounded-pill px-4">
-                            Guardar
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
-
-    @foreach($registros as $registro)
-        <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1">
+    @if($esSecretaria)
+        <div class="modal fade" id="modalCrear" tabindex="-1">
             <div class="modal-dialog modal-dialog-centered modal-lg">
                 <div class="modal-content border-0 shadow">
                     <div class="modal-header">
-                        <h5 class="modal-title fw-bold">Editar unidad</h5>
+                        <h5 class="modal-title fw-bold">Nueva unidad</h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
 
-                    <form action="{{ route('secretaria.unidades.update', $registro->id) }}" method="POST">
+                    <form action="{{ route('secretaria.unidades.store') }}" method="POST">
                         @csrf
-                        @method('PUT')
 
                         <div class="modal-body row g-3">
                             <div class="col-md-4">
                                 <label class="form-label">Nivel</label>
                                 <select name="nivel_id" class="form-select" required>
+                                    <option value="">Selecciona un nivel</option>
                                     @foreach($niveles as $nivel)
-                                        <option value="{{ $nivel->id }}" {{ old('nivel_id', $registro->nivel_id) == $nivel->id ? 'selected' : '' }}>
+                                        <option value="{{ $nivel->id }}" {{ old('nivel_id') == $nivel->id ? 'selected' : '' }}>
                                             {{ $nivel->text ?? $nivel->nivel }}
                                         </option>
                                     @endforeach
@@ -367,7 +193,7 @@
                                 <input
                                     type="number"
                                     name="numero"
-                                    value="{{ old('numero', $registro->numero) }}"
+                                    value="{{ old('numero') }}"
                                     class="form-control"
                                     min="1"
                                     step="1"
@@ -380,8 +206,9 @@
                                 <input
                                     type="text"
                                     name="nombre"
-                                    value="{{ old('nombre', $registro->nombre) }}"
+                                    value="{{ old('nombre') }}"
                                     class="form-control"
+                                    placeholder="Ej. Oraciones básicas"
                                     required
                                 >
                             </div>
@@ -393,12 +220,79 @@
                             </button>
 
                             <button class="btn btn-parroquia rounded-pill px-4">
-                                Actualizar
+                                Guardar
                             </button>
                         </div>
                     </form>
                 </div>
             </div>
         </div>
-    @endforeach
+
+        @foreach($registros as $registro)
+            <div class="modal fade" id="modalEditar{{ $registro->id }}" tabindex="-1">
+                <div class="modal-dialog modal-dialog-centered modal-lg">
+                    <div class="modal-content border-0 shadow">
+                        <div class="modal-header">
+                            <h5 class="modal-title fw-bold">Editar unidad</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        </div>
+
+                        <form action="{{ route('secretaria.unidades.update', $registro->id) }}" method="POST">
+                            @csrf
+                            @method('PUT')
+
+                            <div class="modal-body row g-3">
+                                <div class="col-md-4">
+                                    <label class="form-label">Nivel</label>
+                                    <select name="nivel_id" class="form-select" required>
+                                        @foreach($niveles as $nivel)
+                                            <option value="{{ $nivel->id }}" {{ old('nivel_id', $registro->nivel_id) == $nivel->id ? 'selected' : '' }}>
+                                                {{ $nivel->text ?? $nivel->nivel }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                </div>
+
+                                <div class="col-md-3">
+                                    <label class="form-label">Número</label>
+                                    <input
+                                        type="number"
+                                        name="numero"
+                                        value="{{ old('numero', $registro->numero) }}"
+                                        class="form-control"
+                                        min="1"
+                                        step="1"
+                                        required
+                                    >
+                                </div>
+
+                                <div class="col-md-5">
+                                    <label class="form-label">Nombre de la unidad</label>
+                                    <input
+                                        type="text"
+                                        name="nombre"
+                                        value="{{ old('nombre', $registro->nombre) }}"
+                                        class="form-control"
+                                        required
+                                    >
+                                </div>
+                            </div>
+
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">
+                                    Cancelar
+                                </button>
+
+                                <button class="btn btn-parroquia rounded-pill px-4">
+                                    Actualizar
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        @endforeach
+
+        <x-listado.confirmaciones />
+    @endif
 @endsection

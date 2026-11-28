@@ -1,231 +1,164 @@
-@extends($layout_role ?? 'layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
 
 @section('title', 'Inscripciones - Secretaría')
-@section('header_title', 'Gestión de Inscripciones')
+@section('header_title', 'Inscripciones')
+@section('header_subtitle', 'Alumnos inscritos en los grupos del periodo actual.')
+
+@php
+    // Formato de «Gestión de usuarios» con los componentes resources/views/components/listado/*.
+    // Siempre el periodo actual (se cambia con «Periodo actual»). Sin estado «Alta/Baja»: la columna no existe.
+    $esSecretaria = auth()->check() && auth()->user()->role === 'secretaria';
+@endphp
+
+@section('header_actions')
+    @if($esSecretaria)
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCrear">
+            <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva inscripción
+        </button>
+    @endif
+@endsection
 
 @section('content')
-    <style>
-        .inscripciones-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            gap: 1.5rem;
-            padding: 1.5rem;
-        }
 
-        .inscripcion-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 0.75rem;
-            padding: 1.25rem;
-            position: relative;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-            transition: all 0.3s ease;
-            font-family: 'Inter', 'Segoe UI', 'Roboto', sans-serif;
-            display: flex;
-            flex-direction: column;
+    @php
+        $ruta = ($route_prefix ?? 'secretaria.').'inscripciones.index';
+        $iconos = ['primera_comunion' => ['bi-mortarboard-fill', 'gu-green'], 'confirmacion' => ['bi-award-fill', 'gu-orange']];
+        $tarjetas = ['todos' => ['Inscripciones del periodo actual', 'bi-card-checklist', 'gu-blue']];
+        foreach ($sacramentos as $valor => $etiqueta) {
+            $tarjetas[$valor] = [$etiqueta, ...($iconos[$valor] ?? ['bi-bookmark-fill', 'gu-green'])];
         }
-
-        .inscripcion-card:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 10px 15px -3px rgba(30, 58, 138, 0.1), 0 4px 6px -2px rgba(30, 58, 138, 0.05);
+        if ($esSecretaria) {
+            $tarjetas['sin_asignacion'] = ['Sin asignación de grupo válida', 'bi-diagram-3-fill', 'gu-red'];
         }
+        $hayFiltros = $search !== '' || $comunidadId || $grupoId || $nivel !== '';
+        $nivelesSinSacramento = $niveles->whereNotIn('sacramento', array_keys(\App\Http\Controllers\Secretaria\AlumnoController::SACRAMENTOS));
+    @endphp
 
-        .inscripcion-card .card-header-content {
-            margin-bottom: 1rem;
-            padding-right: 4.5rem;
-        }
+    <div class="gu-wrap lst-wrap">
+        <x-listado.resumen etiqueta="Secciones de inscripciones">
+            @foreach($tarjetas as $clave => [$titulo, $icono, $color])
+                <x-listado.tarjeta-resumen :href="route($ruta, ['seccion' => $clave])" :titulo="$titulo" :valor="$resumen[$clave] ?? 0"
+                                           :icono="$icono" :color="$color" :activa="$seccion === $clave" />
+            @endforeach
+        </x-listado.resumen>
 
-        .inscripcion-card .student-name {
-            color: #1e3a8a;
-            font-weight: 600;
-            font-size: 1.1rem;
-            margin: 0;
-            line-height: 1.2;
-            margin-bottom: 0.25rem;
-        }
-
-        .inscripcion-card .student-subtitle {
-            color: #64748b;
-            font-weight: 400;
-            font-size: 0.875rem;
-            display: block;
-        }
-
-        .inscripcion-card .card-body-content {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-top: auto;
-        }
-
-        .inscripcion-card .info-badge {
-            background-color: #f0f9ff;
-            color: #0284c7;
-            border: 1px solid #0284c7;
-            border-radius: 9999px;
-            padding: 0.25rem 0.75rem;
-            font-size: 0.85rem;
-            font-weight: 400;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-        }
-
-        .inscripcion-card .info-badge svg {
-            width: 16px;
-            height: 16px;
-            fill: currentColor;
-        }
-
-        .inscripcion-card .card-actions {
-            position: absolute;
-            top: 1.25rem;
-            right: 1.25rem;
-            display: flex;
-            gap: 0.5rem;
-        }
-
-        .inscripcion-card .btn-circle {
-            width: 32px;
-            height: 32px;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            background: transparent;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            padding: 0;
-        }
-
-        .inscripcion-card .btn-circle svg {
-            width: 18px;
-            height: 18px;
-        }
-
-        .inscripcion-card .btn-edit {
-            border: 1px solid #3b82f6;
-            color: #3b82f6;
-        }
-
-        .inscripcion-card .btn-edit:hover {
-            background-color: #3b82f6;
-            color: #ffffff;
-        }
-
-        .inscripcion-card .btn-delete {
-            border: 1px solid #ef4444;
-            color: #ef4444;
-        }
-
-        .inscripcion-card .btn-delete:hover {
-            background-color: #ef4444;
-            color: #ffffff;
-        }
-
-        .empty-state {
-            grid-column: 1 / -1;
-            text-align: center;
-            padding: 3rem;
-            color: #64748b;
-            border: 1px dashed #e2e8f0;
-            border-radius: 0.75rem;
-        }
-    </style>
-
-    <div class="card card-parroquia module-card border-0 shadow-sm">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div>
-                <h5 class="fw-bold mb-0 module-title">Inscripciones</h5>
-                <small class="text-muted">Administración de alumnos inscritos en grupos y periodos.</small>
+        <x-listado.filtros :action="route($ruta)" :limpiar="route($ruta, ['seccion' => $seccion])" :insignia="$tarjetas[$seccion][0]"
+                           descripcion="Encuentra inscripciones del periodo actual por alumno, grupo, comunidad, nivel o sacramento.">
+            <input type="hidden" name="seccion" value="{{ $seccion }}">
+            <div class="col-12 col-lg-3">
+                <label for="search" class="form-label small fw-semibold mb-1">Buscar alumno o grupo</label>
+                <input id="search" name="search" type="search" maxlength="100" class="form-control" value="{{ $search }}"
+                       placeholder="Nombre del alumno o del grupo...">
             </div>
-
-            @if(auth()->check() && auth()->user()->role === 'secretaria')
-            <button class="btn btn-parroquia rounded-pill px-4" data-bs-toggle="modal" data-bs-target="#modalCrear">
-                <i class="bi bi-plus-lg me-1"></i> Nueva inscripción
-            </button>
-            @endif
-        </div>
-
-        <div class="card-body border-bottom">
-            <form method="GET" action="{{ route(($route_prefix ?? 'secretaria.') . 'inscripciones.index') }}" class="row g-2 align-items-center">
-                <div class="col-md-8">
-                    <input type="text" name="search" value="{{ request('search') }}" class="form-control" placeholder="Buscar por alumno, grupo o periodo...">
-                </div>
-
-                <div class="col-md-2">
-                    <select name="per_page" class="form-select">
-                        <option value="10" {{ request('per_page') == 10 ? 'selected' : '' }}>10</option>
-                        <option value="25" {{ request('per_page', 25) == 25 ? 'selected' : '' }}>25</option>
-                        <option value="50" {{ request('per_page') == 50 ? 'selected' : '' }}>50</option>
-                        <option value="100" {{ request('per_page') == 100 ? 'selected' : '' }}>100</option>
-                    </select>
-                </div>
-
-                <div class="col-md-2 d-grid">
-                    <button class="btn btn-outline-primary">
-                        <i class="bi bi-search me-1"></i> Buscar
-                    </button>
-                </div>
-            </form>
-        </div>
-
-        <div class="inscripciones-grid">
-            @forelse($registros as $registro)
-                <div class="inscripcion-card">
-                    @if(auth()->check() && auth()->user()->role === 'secretaria')
-                    <div class="card-actions">
-                        <button type="button" class="btn-circle btn-edit" data-bs-toggle="modal" data-bs-target="#modalEditar{{ $registro->id }}" title="Editar">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16">
-                                <path d="M12.854.146a.5.5 0 0 0-.707 0L10.5 1.793 14.207 5.5l1.647-1.646a.5.5 0 0 0 0-.708l-3-3zm.646 6.061L9.793 2.5 3.293 9H3.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.207l6.5-6.5zm-7.468 7.468A.5.5 0 0 1 6 13.5V13h-.5a.5.5 0 0 1-.5-.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.5-.5V10h-.5a.499.499 0 0 1-.175-.032l-.179.178a.5.5 0 0 0-.11.168l-2 5a.5.5 0 0 0 .65.65l5-2a.5.5 0 0 0 .168-.11l.178-.178z"/>
-                            </svg>
-                        </button>
-
-                        <form action="{{ route('secretaria.inscripciones.destroy', $registro->id) }}"
-                              method="POST"
-                              class="d-inline js-delete-form"
-                              data-message="Esta acción eliminará la inscripción seleccionada.">
-                            @csrf
-                            @method('DELETE')
-
-                            <button type="submit" class="btn-circle btn-delete" title="Eliminar">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16">
-                                    <path d="M2.5 1a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1H3v9a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V4h.5a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1H10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1H2.5zm3 4a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-1 0v-7a.5.5 0 0 1 .5-.5zm3 0a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-1 0v-7a.5.5 0 0 1 .5-.5zm3 0a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-1 0v-7a.5.5 0 0 1 .5-.5z"/>
-                                </svg>
-                            </button>
-                        </form>
-                    </div>
+            <div class="col-6 col-md-4 col-lg-2">
+                <label for="comunidad_id" class="form-label small fw-semibold mb-1">Comunidad</label>
+                <select id="comunidad_id" name="comunidad_id" class="form-select">
+                    <option value="">Todas</option>
+                    @foreach($comunidades as $comunidad)
+                        <option value="{{ $comunidad->id }}" @selected((int) $comunidadId === (int) $comunidad->id)>{{ $comunidad->comunidad }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-6 col-md-4 col-lg-2">
+                <label for="grupo_id" class="form-label small fw-semibold mb-1">Grupo</label>
+                <select id="grupo_id" name="grupo_id" class="form-select">
+                    <option value="">Todos</option>
+                    @foreach($grupos as $grupo)
+                        <option value="{{ $grupo->id }}" @selected((int) $grupoId === (int) $grupo->id)>{{ $grupo->nombre }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-6 col-md-4 col-lg-1">
+                <label for="nivel" class="form-label small fw-semibold mb-1">Nivel</label>
+                <select id="nivel" name="nivel" class="form-select">
+                    <option value="">Todos</option>
+                    @foreach(\App\Http\Controllers\Secretaria\AlumnoController::SACRAMENTOS as $valor => $etiqueta)
+                        <optgroup label="{{ $etiqueta }}">
+                            <option value="sacramento:{{ $valor }}" @selected($nivel === 'sacramento:'.$valor)>{{ $etiqueta }} (todos los niveles)</option>
+                            @foreach($niveles->where('sacramento', $valor) as $opcion)
+                                <option value="nivel:{{ $opcion->id }}" @selected($nivel === 'nivel:'.$opcion->id)>{{ $opcion->nivel }}</option>
+                            @endforeach
+                        </optgroup>
+                    @endforeach
+                    @if($nivelesSinSacramento->isNotEmpty())
+                        <optgroup label="Sin sacramento">
+                            @foreach($nivelesSinSacramento as $opcion)
+                                <option value="nivel:{{ $opcion->id }}" @selected($nivel === 'nivel:'.$opcion->id)>{{ $opcion->nivel }}</option>
+                            @endforeach
+                        </optgroup>
                     @endif
+                </select>
+            </div>
+            <x-listado.por-pagina :valor="$perPage" />
+        </x-listado.filtros>
 
-                    <div class="card-header-content">
-                        <h4 class="student-name">
-                            {{ $registro->alumno_nombre ?? $registro->alumno->nombre_completo ?? 'Alumno no disponible' }}
-                        </h4>
-                        <span class="student-subtitle">Alumno inscrito en el periodo actual</span>
-                    </div>
+        <x-listado.resultados :titulo="$tarjetas[$seccion][0]" :total="$registros->total()" icono="bi-card-checklist"
+                              unidad="inscripción" unidades="inscripciones" encontrado="encontrada" encontrados="encontradas"
+                              :ayuda="$esSecretaria ? 'Usa el botón del lápiz de una tarjeta para cambiar el alumno o el grupo.' : 'Consulta de solo lectura.'">
+            @if($registros->isEmpty())
+                @if($hayFiltros)
+                    <x-listado.vacio icono="bi-card-checklist" titulo="No encontramos inscripciones con estos filtros" texto="Prueba con otro nombre o limpia los filtros." />
+                @elseif(($resumen['todos'] ?? 0) === 0)
+                    <x-listado.vacio icono="bi-card-checklist" titulo="Aún no hay inscripciones en este periodo" :texto="$esSecretaria ? 'Usa «Nueva inscripción» para inscribir al primer alumno.' : null" />
+                @else
+                    <x-listado.vacio icono="bi-card-checklist" titulo="No hay inscripciones en esta sección" texto="Selecciona otra tarjeta de resumen." />
+                @endif
+            @else
+                <div class="gu-grid">
+                    @foreach($registros as $registro)
+                        @php
+                            $nombreAlumno = $registro->alumno_nombre ?? 'Alumno no disponible';
+                            $nombreGrupo = $registro->grupo?->nombre ?? $registro->grupo_nombre ?? 'Sin grupo';
+                            $nivelActual = $registro->nivel_actual;
+                            $avisoCalificaciones = match (true) {
+                                $registro->calificaciones_count === 1 => ' Tiene 1 calificación registrada.',
+                                $registro->calificaciones_count > 1 => ' Tiene '.$registro->calificaciones_count.' calificaciones registradas.',
+                                default => '',
+                            };
+                        @endphp
+                        <x-listado.tarjeta icono="bi-card-checklist" :titulo="$nombreAlumno" :subtitulo="$registro->alumno?->comunidad?->comunidad ?? 'Sin comunidad'"
+                                           data-inscripcion="{{ $registro->id }}">
+                            <x-slot:insignias>
+                                @if($registro->grupo_eliminado)
+                                    <x-listado.insignia tono="gu-blocked" icono="bi-x-octagon">Grupo eliminado</x-listado.insignia>
+                                @elseif($registro->asignacion === 'nivel' && $nivelActual)
+                                    <x-listado.insignia icono="bi-mortarboard">{{ \App\Support\Sacramentos::etiquetaNivel($nivelActual->sacramento, $nivelActual->nivel) }}</x-listado.insignia>
+                                @elseif($registro->asignacion === 'ambigua')
+                                    <x-listado.insignia tono="gu-pending" icono="bi-question-circle">Nivel por confirmar</x-listado.insignia>
+                                @else
+                                    <x-listado.insignia tono="gu-blocked" icono="bi-exclamation-triangle">Sin asignación de grupo</x-listado.insignia>
+                                @endif
+                            </x-slot:insignias>
+                            <x-slot:datos>
+                                <x-listado.dato icono="bi-collection">Grupo: <strong>{{ $nombreGrupo }}</strong></x-listado.dato>
+                                <x-listado.dato icono="bi-calendar-plus">Fecha de inscripción: {{ $registro->created_at?->format('d/m/Y') ?? '—' }}</x-listado.dato>
+                            </x-slot:datos>
 
-                    <div class="card-body-content">
-                        <span class="info-badge">
-                            <i class="bi bi-calendar-event"></i>
-                            {{ $registro->fecha_nacimiento ? \Carbon\Carbon::parse($registro->fecha_nacimiento)->format('d/m/Y') : 'N/D' }}
-                        </span>
-
-                        <span class="info-badge">
-                            <i class="bi bi-collection"></i>
-                            {{ $registro->grupo_nombre ?? $registro->grupo->nombre ?? 'Sin grupo' }}
-                        </span>
-                    </div>
+                            @if($esSecretaria)
+                                <button type="button" class="gu-card-edit" data-bs-toggle="modal" data-bs-target="#modalEditar{{ $registro->id }}"
+                                        aria-label="Editar la inscripción de {{ $nombreAlumno }}" title="Editar"><i class="bi bi-pencil-fill" aria-hidden="true"></i></button>
+                                <div class="gu-card-actions">
+                                    <form method="POST" action="{{ route('secretaria.inscripciones.destroy', $registro->id) }}" class="js-confirm-form"
+                                          data-confirm-title="¿Eliminar la inscripción?"
+                                          data-confirm-text="Se eliminará la inscripción de {{ $nombreAlumno }} en el grupo {{ $nombreGrupo }}. Sus calificaciones de este periodo dejarán de mostrarse en el sistema.{{ $avisoCalificaciones }}"
+                                          data-confirm-button="Eliminar" data-confirm-danger="1">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar</button>
+                                    </form>
+                                </div>
+                            @endif
+                        </x-listado.tarjeta>
+                    @endforeach
                 </div>
-            @empty
-                <div class="empty-state">
-                    No hay inscripciones registradas.
-                </div>
-            @endforelse
-        </div>
+            @endif
+        </x-listado.resultados>
 
-        <div class="card-footer bg-white">
-            {{ $registros->withQueryString()->links() }}
-        </div>
+        <div class="gu-pagination">{{ $registros->links() }}</div>
+        <p class="gu-note mt-3"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Se muestran las inscripciones del periodo
+            actual; para ver otro periodo, cámbialo con «Periodo actual». Los indicadores superiores muestran los totales antes de
+            aplicar filtros y pueden no sumar: un grupo con asignaciones de los dos sacramentos cuenta en ambos, y las inscripciones sin
+            asignación de grupo válida no cuentan en ninguno.</p>
     </div>
 
     @if(auth()->check() && auth()->user()->role === 'secretaria')
@@ -323,5 +256,7 @@
             </div>
         </div>
     @endforeach
+
+    <x-listado.confirmaciones />
     @endif
 @endsection

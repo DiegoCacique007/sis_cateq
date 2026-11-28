@@ -1,280 +1,157 @@
-@extends($layout_role ?? 'layouts.app_parroquia_admin')
+@extends('layouts.app_parroquia')
 
-@php
-   $route_name = isset($route_prefix) && $route_prefix === 'coordinador_comunidades.' 
-       ? 'coordinador_comunidades.alumnos_comunidad.index' 
-       : ($route_prefix ?? 'secretaria.') . 'alumnos_comunidades.index';
-@endphp
-
-@section('title', 'Reporte por Comunidad - Secretaría')
-@section('header_title', 'Reporte de Alumnos por Comunidad')
+@section('title', 'Alumnos por comunidad')
+@section('header_title', 'Alumnos por comunidad')
+@section('header_subtitle', 'Alumnos inscritos en el periodo actual, por comunidad, sacramento y nivel.')
 
 @section('content')
-    <style>
-        .reporte-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            gap: 1.5rem;
-            padding: 1.5rem;
-        }
+    @php
+        // Reporte con el formato de «Gestión de usuarios» (componentes resources/views/components/listado/*).
+        // $ruta, $esSecretaria y todas las cifras vienen de AlumnoComunidadController (capa Accessible*).
+        $nombreDe = fn ($a) => trim(preg_replace('/\s+/u', ' ', "{$a->nombre} {$a->apellido_paterno} {$a->apellido_materno}"));
+        $hayFiltros = $search !== '' || request()->filled('comunidad_id') || request()->filled('sacramento') || request()->filled('numero_nivel');
+        $titulos = ['todos' => 'Alumnos inscritos', 'sin_asignacion' => 'Sin asignación de grupo válida'];
+        $totalPeriodo = $tarjetas[0][1] ?? 0;
+    @endphp
 
-        .reporte-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 0.75rem;
-            padding: 1.25rem;
-            position: relative;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-            transition: all 0.3s ease;
-            font-family: 'Inter', 'Segoe UI', 'Roboto', sans-serif;
-            display: flex;
-            flex-direction: column;
-            min-height: 160px;
-        }
+    <div class="gu-wrap lst-wrap">
+        <x-listado.resumen etiqueta="Resumen de alumnos por comunidad">
+            @foreach($tarjetas as [$titulo, $valor, $href, $icono, $color, $activa])
+                <x-listado.tarjeta-resumen :href="$href" :titulo="$titulo" :valor="$valor" :icono="$icono" :color="$color" :activa="$activa" />
+            @endforeach
+        </x-listado.resumen>
 
-        .reporte-card:hover {
-            transform: translateY(-4px);
-            box-shadow:
-                0 10px 15px -3px rgba(30, 58, 138, 0.10),
-                0 4px 6px -2px rgba(30, 58, 138, 0.05);
-        }
-
-        .reporte-card .card-header-content {
-            margin-bottom: 1rem;
-        }
-
-        .reporte-card .student-name {
-            color: #1e3a8a;
-            font-weight: 700;
-            font-size: 1.08rem;
-            margin: 0 0 0.25rem 0;
-            line-height: 1.25;
-        }
-
-        .reporte-card .student-subtitle {
-            color: #64748b;
-            font-weight: 400;
-            font-size: 0.875rem;
-            display: block;
-        }
-
-        .reporte-card .card-body-content {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-top: auto;
-        }
-
-        .reporte-card .info-badge {
-            background-color: #f0f9ff;
-            color: #0284c7;
-            border: 1px solid #0284c7;
-            border-radius: 9999px;
-            padding: 0.25rem 0.75rem;
-            font-size: 0.85rem;
-            font-weight: 400;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-        }
-
-        .reporte-card .community-badge {
-            background-color: #eef2ff;
-            color: #2563eb;
-            border: 1px solid #3b82f6;
-        }
-
-        .reporte-card .sacramento-badge {
-            background-color: #ecfdf5;
-            color: #059669;
-            border: 1px solid #10b981;
-            text-transform: capitalize;
-        }
-
-        .reporte-card .nivel-badge {
-            background-color: #f0f9ff;
-            color: #0284c7;
-            border: 1px solid #0284c7;
-        }
-
-        .reporte-card .empty-badge {
-            background-color: #f8fafc;
-            color: #64748b;
-            border: 1px solid #cbd5e1;
-        }
-
-        .filter-card {
-            background: #ffffff;
-        }
-
-        .empty-state {
-            grid-column: 1 / -1;
-            text-align: center;
-            padding: 3rem;
-            color: #64748b;
-            border: 1px dashed #e2e8f0;
-            border-radius: 0.75rem;
-            background: #ffffff;
-        }
-
-        .empty-state i {
-            font-size: 2.4rem;
-            color: #94a3b8;
-            display: block;
-            margin-bottom: 0.75rem;
-        }
-
-        .filter-actions {
-            display: flex;
-            gap: 0.5rem;
-        }
-
-        @media (max-width: 768px) {
-            .filter-actions {
-                flex-direction: column;
-            }
-
-            .reporte-grid {
-                grid-template-columns: 1fr;
-                padding: 1rem;
-            }
-        }
-    </style>
-
-    <div class="card card-parroquia module-card border-0 shadow-sm">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div>
-                <h5 class="fw-bold mb-0 module-title">Reporte por Comunidad</h5>
-                <small class="text-muted">Consulta alumnos activos por comunidad, sacramento y nivel.</small>
+        <x-listado.filtros :action="route($ruta)" :limpiar="route($ruta, ['seccion' => $seccion])" :insignia="$titulos[$seccion]"
+                           descripcion="Encuentra alumnos por nombre, comunidad, sacramento o número de nivel.">
+            <input type="hidden" name="seccion" value="{{ $seccion }}">
+            <div class="col-12 col-lg-3">
+                <label for="search" class="form-label small fw-semibold mb-1">Buscar alumno</label>
+                <input id="search" name="search" type="search" maxlength="100" class="form-control"
+                       value="{{ $search }}" placeholder="Nombre o apellido...">
             </div>
-
-            <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 rounded-pill px-3 py-2">
-                <i class="bi bi-people me-1"></i>
-                Alumnos activos
-            </span>
-        </div>
-
-        <div class="card-body border-bottom filter-card">
-            <form method="GET" action="{{ route($route_name) }}" class="row g-3 align-items-end">
-
-                <div class="col-md-3">
-                    <label class="form-label">Comunidad</label>
-                    <select name="comunidad_id" class="form-select">
-                        <option value="">Todas las comunidades</option>
-                        @foreach($comunidades as $comunidad)
-                            <option value="{{ $comunidad->id }}" {{ request('comunidad_id') == $comunidad->id ? 'selected' : '' }}>
-                                {{ $comunidad->comunidad }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div class="col-md-3">
-                    <label class="form-label">Sacramento</label>
-                    <select name="sacramento" class="form-select">
-                        <option value="">Todos los sacramentos</option>
-                        <option value="primera_comunion" {{ request('sacramento') == 'primera_comunion' ? 'selected' : '' }}>
-                            Primera Comunión
-                        </option>
-                        <option value="confirmacion" {{ request('sacramento') == 'confirmacion' ? 'selected' : '' }}>
-                            Confirmación
-                        </option>
-                    </select>
-                </div>
-
-                <div class="col-md-3">
-                    <label class="form-label">Nivel</label>
-                    <select name="numero_nivel" class="form-select">
-                        <option value="">Todos los niveles</option>
-                        @foreach($nivelesDisponibles as $nivel)
-                            <option value="{{ $nivel->numero }}" {{ request('numero_nivel') == $nivel->numero ? 'selected' : '' }}>
-                                Nivel {{ $nivel->numero }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div class="col-md-3">
-                    <div class="filter-actions">
-                        <button class="btn btn-outline-primary flex-fill" style="height: 46px;">
-                            <i class="bi bi-search me-1"></i>
-                            Buscar
-                        </button>
-
-                        <a href="{{ route($route_name) }}"
-                           class="btn btn-outline-secondary flex-fill d-flex align-items-center justify-content-center"
-                           style="height: 46px;">
-                            <i class="bi bi-x-circle me-1"></i>
-                            Limpiar
-                        </a>
-                    </div>
-                </div>
-
-            </form>
-        </div>
-
-        <div class="reporte-grid">
-            @forelse($registros as $alumno)
-                @php
-                    $inscripcion = $alumno->inscripciones->count() === 1 ? $alumno->inscripciones->sole() : null;
-                    $nivelObj = $inscripcion?->asignaGrupo?->nivel;
-                    $sacramentoTexto = $nivelObj && $nivelObj->sacramento
-                        ? str_replace('_', ' ', $nivelObj->sacramento)
-                        : null;
-                @endphp
-
-                <div class="reporte-card">
-                    <div class="card-header-content">
-                        <h4 class="student-name">
-                            {{ $alumno->nombre }} {{ $alumno->apellido_paterno }} {{ $alumno->apellido_materno }}
-                        </h4>
-
-                        <span class="student-subtitle">Alumno activo</span>
-                    </div>
-
-                    <div class="card-body-content">
-                        <span class="info-badge community-badge">
-                            <i class="bi bi-geo-alt"></i>
-                            {{ $alumno->comunidad->comunidad ?? 'Sin comunidad' }}
-                        </span>
-
-                        @if($sacramentoTexto)
-                            <span class="info-badge sacramento-badge">
-                                <i class="bi bi-award"></i>
-                                {{ $sacramentoTexto }}
-                            </span>
-                        @else
-                            <span class="info-badge empty-badge">
-                                <i class="bi bi-award"></i>
-                                Sin sacramento
-                            </span>
-                        @endif
-
-                        @if($nivelObj && $nivelObj->numero)
-                            <span class="info-badge nivel-badge">
-                                <i class="bi bi-layers"></i>
-                                Nivel {{ $nivelObj->numero }}
-                            </span>
-                        @else
-                            <span class="info-badge empty-badge">
-                                <i class="bi bi-layers"></i>
-                                Sin nivel
-                            </span>
-                        @endif
-                    </div>
-                </div>
-            @empty
-                <div class="empty-state">
-                    <i class="bi bi-search"></i>
-                    No se encontraron alumnos con los filtros seleccionados.
-                </div>
-            @endforelse
-        </div>
-
-        @if($registros->hasPages())
-            <div class="card-footer bg-white">
-                {{ $registros->withQueryString()->links() }}
+            <div class="col-6 col-md-4 col-lg-2">
+                <label for="comunidad_id" class="form-label small fw-semibold mb-1">Comunidad</label>
+                <select id="comunidad_id" name="comunidad_id" class="form-select">
+                    <option value="">Todas</option>
+                    @foreach($comunidades as $comunidad)
+                        <option value="{{ $comunidad->id }}" @selected((int) request('comunidad_id') === (int) $comunidad->id)>{{ $comunidad->comunidad }}</option>
+                    @endforeach
+                </select>
             </div>
+            <div class="col-6 col-md-4 col-lg-2">
+                <label for="sacramento" class="form-label small fw-semibold mb-1">Sacramento</label>
+                <select id="sacramento" name="sacramento" class="form-select">
+                    <option value="">Todos</option>
+                    @foreach(\App\Support\Sacramentos::ETIQUETAS as $valor => $etiqueta)
+                        <option value="{{ $valor }}" @selected(request('sacramento') === $valor)>{{ $etiqueta }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-6 col-md-4 col-lg-1">
+                <label for="numero_nivel" class="form-label small fw-semibold mb-1">Nivel</label>
+                <select id="numero_nivel" name="numero_nivel" class="form-select">
+                    <option value="">Todos</option>
+                    @foreach($nivelesDisponibles as $nivel)
+                        <option value="{{ $nivel->numero }}" @selected((int) request('numero_nivel') === (int) $nivel->numero)>{{ $nivel->numero }}.º nivel</option>
+                    @endforeach
+                </select>
+            </div>
+            <x-listado.por-pagina :valor="$perPage" :opciones="$porPagina" />
+        </x-listado.filtros>
+
+        @if($esSecretaria)
+            <section id="resumen-comunidades" class="gu-panel" aria-labelledby="resumen-comunidades-titulo">
+                <div class="gu-panel-head">
+                    <div>
+                        <h2 id="resumen-comunidades-titulo" class="gu-heading h6 mb-1"><i class="bi bi-geo-alt me-2" aria-hidden="true"></i>Resumen por comunidad</h2>
+                        <small class="text-muted">Respeta los filtros de búsqueda, sacramento y nivel.</small>
+                    </div>
+                </div>
+                <div class="gu-panel-body">
+                    @if($resumen->isEmpty())
+                        <x-listado.vacio titulo="Sin comunidades que mostrar" texto="Ninguna comunidad tiene alumnos con estos filtros." icono="bi-geo-alt" />
+                    @else
+                        {{-- Datos de la gráfica: solo nombres de comunidad y cifras (JSON escapado; no se ejecuta). --}}
+                        <script type="application/json" id="datos-comunidades">{!! json_encode($datosGrafica, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!}</script>
+                        <div id="alumnosComunidadChart" class="mb-4" aria-label="Alumnos inscritos por comunidad" style="min-height: 160px;"></div>
+                        <table class="visually-hidden">
+                            <caption>Alumnos inscritos por comunidad</caption>
+                            <tbody>
+                            @foreach($resumen as $fila)
+                                <tr><th scope="row">{{ $fila['nombre'] }}</th><td>{{ $fila['total'] }}</td></tr>
+                            @endforeach
+                            </tbody>
+                        </table>
+
+                        <div class="gu-grid">
+                            @foreach($resumen as $fila)
+                                <article class="gu-user-card" data-comunidad="{{ $fila['id'] }}">
+                                    <div class="gu-person">
+                                        <span class="gu-avatar"><i class="bi bi-geo-alt-fill" aria-hidden="true"></i></span>
+                                        <div class="gu-person-main">
+                                            <h3 class="gu-name">{{ $fila['nombre'] }}</h3>
+                                            <span class="gu-mail">{{ $fila['total'] }} {{ $fila['total'] === 1 ? 'alumno inscrito' : 'alumnos inscritos' }}</span>
+                                        </div>
+                                    </div>
+                                    <div class="gu-info">
+                                        <x-listado.dato icono="bi-mortarboard">Primera comunión: <strong>{{ $fila['primera_comunion'] }}</strong></x-listado.dato>
+                                        <x-listado.dato icono="bi-award">Confirmación: <strong>{{ $fila['confirmacion'] }}</strong></x-listado.dato>
+                                        <x-listado.dato icono="bi-question-circle">Nivel por confirmar: <strong>{{ $fila['por_confirmar'] }}</strong></x-listado.dato>
+                                    </div>
+                                    <div class="gu-card-actions">
+                                        <a class="btn btn-sm btn-outline-primary" href="{{ route($ruta, $filtros + ['comunidad_id' => $fila['id']]) }}#lista-alumnos">
+                                            <i class="bi bi-people me-1" aria-hidden="true"></i>Ver alumnos</a>
+                                    </div>
+                                </article>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+            </section>
         @endif
+
+        <div id="lista-alumnos">
+            <x-listado.resultados :titulo="$titulos[$seccion]" :total="$registros->total()" unidad="alumno" unidades="alumnos"
+                                  ayuda="Ordenados por comunidad y después por nombre. Consulta de solo lectura.">
+                @if($registros->isEmpty())
+                    @if($hayFiltros)
+                        <x-listado.vacio titulo="No encontramos alumnos con estos filtros" texto="Prueba con otro nombre o limpia los filtros." />
+                    @elseif($totalPeriodo === 0)
+                        <x-listado.vacio titulo="Aún no hay alumnos inscritos en este periodo" />
+                    @else
+                        <x-listado.vacio titulo="No hay alumnos en esta sección" texto="Selecciona otra tarjeta de resumen." />
+                    @endif
+                @else
+                    <div class="gu-grid">
+                        @foreach($registros as $alumno)
+                            <x-listado.tarjeta :titulo="$nombreDe($alumno)" :subtitulo="$alumno->comunidad?->comunidad ?? 'Sin comunidad'" data-alumno="{{ $alumno->id }}">
+                                <x-slot:insignias>
+                                    @if($alumno->etiqueta_nivel !== null)
+                                        <x-listado.insignia icono="bi-mortarboard">{{ $alumno->etiqueta_nivel }}</x-listado.insignia>
+                                    @elseif($alumno->aviso_nivel === 'sin')
+                                        <x-listado.insignia tono="gu-blocked" icono="bi-exclamation-triangle">Sin asignación de grupo</x-listado.insignia>
+                                    @else
+                                        <x-listado.insignia tono="gu-pending" icono="bi-question-circle">Nivel por confirmar</x-listado.insignia>
+                                    @endif
+                                </x-slot:insignias>
+                                <x-slot:datos>
+                                    <x-listado.dato icono="bi-collection">Grupo: <strong>{{ $alumno->grupos ? implode(', ', $alumno->grupos) : '—' }}</strong></x-listado.dato>
+                                </x-slot:datos>
+                            </x-listado.tarjeta>
+                        @endforeach
+                    </div>
+                @endif
+            </x-listado.resultados>
+        </div>
+
+        <div class="gu-pagination">{{ $registros->links() }}</div>
+        <p class="gu-note mt-3"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Los indicadores superiores muestran los totales
+            del periodo actual antes de aplicar filtros. «Nivel por confirmar»: el grupo del alumno tiene más de una asignación en el
+            periodo.@if($esSecretaria) «Sin asignación de grupo válida»: su grupo no tiene en el periodo una asignación válida (con
+            catequista y nivel) o el grupo fue eliminado.@endif</p>
     </div>
+
+    @if($esSecretaria && $resumen->isNotEmpty())
+        @vite(['resources/js/alumnos-comunidad.js'])
+    @endif
 @endsection

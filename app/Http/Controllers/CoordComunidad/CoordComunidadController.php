@@ -21,23 +21,130 @@ class CoordComunidadController extends Controller
 {
     public function index(Request $request)
     {
+        // Se respetan la autorización y el periodo activo del sistema.
         $context = app(CatequesisHttp::class)->context($request, C::ViewGroupStudents);
-        $totalComunidades = app(AccessibleComunidades::class)->for($context)->count();
-        $totalAlumnos = app(AccessibleAlumnos::class)->for($context)->count();
-        $totalGrupos = app(AccessibleAsignaciones::class)->for($context)->count();
-        $totalCatequistas = app(AccessibleCatequistas::class)->for($context)->count();
-        $totalEvaluaciones = app(AccessibleEvaluaciones::class)->for($context)->count();
-        $totalInscripciones = app(AccessibleInscripciones::class)->for($context)->count();
+        $periodoId = $context->activePeriodId;
 
-        return view('CoordComunidad.dashboard', compact('totalComunidades', 'totalAlumnos', 'totalGrupos', 'totalCatequistas', 'totalEvaluaciones', 'totalInscripciones'));
+        $totalAlumnos = app(AccessibleAlumnos::class)->for($context)->count();
+        $totalComunidades = app(AccessibleComunidades::class)->for($context)->count();
+        $totalCatequistas = app(AccessibleCatequistas::class)->for($context)->count();
+        $totalInscripciones = app(AccessibleInscripciones::class)->for($context)->count();
+        $totalEvaluaciones = app(AccessibleEvaluaciones::class)->for($context)->count();
+
+        // La tabla asigna_grupo guarda asignaciones, no necesariamente grupos únicos.
+        // Estas relaciones son las mismas utilizadas por el método evaluaciones().
+        $asignaciones = app(AccessibleAsignaciones::class)->for($context)
+            ->with(['comunidad', 'grupo', 'nivel', 'catequista'])
+            ->where('periodo_id', $periodoId)
+            ->get();
+
+        $totalAsignaciones = $asignaciones->count();
+        $totalGrupos = $asignaciones->pluck('grupo_id')->filter()->unique()->count();
+        $totalCatequistasAsignados = $asignaciones->pluck('catequista_id')->filter()->unique()->count();
+        $totalComunidadesConGrupos = $asignaciones->pluck('comunidad_id')->filter()->unique()->count();
+
+        // Distribución de ASIGNACIONES por comunidad de catequesis (no residencia del alumno).
+        $asignacionesPorComunidad = $asignaciones
+            ->groupBy(fn ($asignacion) => $asignacion->comunidad?->comunidad ?: 'Sin comunidad')
+            ->map(fn ($filas, $nombre) => [
+                'nombre' => (string) $nombre,
+                'total' => $filas->count(),
+            ])
+            ->sortByDesc('total')
+            ->take(8)
+            ->values();
+
+        $asignacionesPorNivel = $asignaciones
+            ->groupBy(fn ($asignacion) => $asignacion->nivel?->nivel ?: 'Sin nivel')
+            ->map(fn ($filas, $nombre) => [
+                'nombre' => (string) $nombre,
+                'total' => $filas->count(),
+            ])
+            ->sortByDesc('total')
+            ->take(8)
+            ->values();
+
+        // Solo datos organizativos de la asignación; no se exponen datos de menores.
+        $ultimasAsignaciones = $asignaciones
+            ->sortByDesc(fn ($asignacion) => $asignacion->created_at?->timestamp ?? 0)
+            ->take(6)
+            ->values();
+
+        return view('CoordComunidad.dashboard', compact(
+            'totalAlumnos',
+            'totalComunidades',
+            'totalCatequistas',
+            'totalGrupos',
+            'totalEvaluaciones',
+            'totalInscripciones',
+            'totalAsignaciones',
+            'totalCatequistasAsignados',
+            'totalComunidadesConGrupos',
+            'asignacionesPorComunidad',
+            'asignacionesPorNivel',
+            'ultimasAsignaciones'
+        ));
     }
 
+    // Los métodos de consulta existentes se conservan, sin cambios de permisos.
     public function catequistas(Request $request)
     {
         $context = app(CatequesisHttp::class)->context($request, C::ViewCatechists);
-        $registros = app(AccessibleCatequistas::class)->for($context)->orderBy('name')->paginate(25);
 
-        return view('CoordComunidad.catequistas', compact('registros'));
+        // Búsqueda y paginación globales, dentro del alcance autorizado.
+        $busquedaEntrada = $request->query('search', '');
+        $busqueda = is_string($busquedaEntrada)
+            ? trim(mb_substr($busquedaEntrada, 0, 100))
+            : '';
+
+        $perPageEntrada = $request->query('per_page', 25);
+        $perPage = is_scalar($perPageEntrada)
+        && preg_match('/^(10|25|50|100)$/', (string) $perPageEntrada)
+            ? (int) $perPageEntrada
+            : 25;
+
+        $base = app(AccessibleCatequistas::class)->for($context);
+        $totalCatequistas = (clone $base)->count();
+        $conCorreo = (clone $base)->whereNotNull('users.email')
+            ->where('users.email', '<>', '')
+            ->count();
+
+        // Las asignaciones pertenecen a la comunidad donde se imparte catequesis.
+        // AccessibleAsignaciones conserva el ámbito permitido al coordinador.
+        $periodoId = $context->activePeriodId;
+        $conGrupo = null;
+        if ($periodoId) {
+            $idsCatequistasConGrupo = app(AccessibleAsignaciones::class)->for($context)
+                ->where('periodo_id', $periodoId)
+                ->whereNotNull('catequista_id')
+                ->distinct()
+                ->pluck('catequista_id');
+
+            $conGrupo = (clone $base)->whereIn('users.id', $idsCatequistasConGrupo)->count();
+        }
+
+        $resumen = [
+            ['titulo' => 'Total de catequistas', 'valor' => $totalCatequistas, 'icono' => 'bi-people-fill', 'color' => 'gu-blue'],
+            ['titulo' => 'Con grupo en el periodo', 'valor' => $conGrupo, 'icono' => 'bi-person-check-fill', 'color' => 'gu-green'],
+            ['titulo' => 'Sin grupo en el periodo', 'valor' => $conGrupo === null ? null : max(0, $totalCatequistas - $conGrupo), 'icono' => 'bi-person-dash-fill', 'color' => 'gu-orange'],
+            ['titulo' => 'Con correo registrado', 'valor' => $conCorreo, 'icono' => 'bi-envelope-check-fill', 'color' => 'gu-red'],
+        ];
+
+        $consulta = clone $base;
+        if ($busqueda !== '') {
+            $consulta->where(function ($query) use ($busqueda) {
+                $query->where('users.name', 'like', '%' . $busqueda . '%')
+                    ->orWhere('users.email', 'like', '%' . $busqueda . '%');
+            });
+        }
+
+        $registros = $consulta->orderBy('users.name')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        return view('CoordComunidad.catequistas', compact(
+            'registros', 'resumen', 'busqueda', 'perPage'
+        ));
     }
 
     public function evaluaciones(Request $request)
@@ -69,7 +176,10 @@ class CoordComunidadController extends Controller
         // 3. Niveles disponibles (dependen de sacramento)
         $niveles = collect();
         if ($sacramento) {
-            $niveles = \App\Models\Secretaria\Nivel::whereIn('id', app(AccessibleAsignaciones::class)->for($context)->select('nivel_id'))->where('sacramento', $sacramento)->orderBy('numero')->get();
+            $niveles = \App\Models\Secretaria\Nivel::whereIn('id', app(AccessibleAsignaciones::class)->for($context)->select('nivel_id'))
+                ->where('sacramento', $sacramento)
+                ->orderBy('numero')
+                ->get();
         }
 
         // 4. Asignaciones disponibles según periodo, sacramento y nivel
@@ -93,7 +203,6 @@ class CoordComunidadController extends Controller
             $nivel = $asig->nivel->nivel ?? 'Sin Nivel';
             $catequista = $asig->catequista->name ?? 'Sin Catequista';
 
-            // Format: Comunidad - Grupo - Sacramento Nivel - Catequista
             $asig->nombre_completo = "{$comunidad} - {$grupo} - {$nivel} - {$catequista}";
 
             return $asig;
@@ -109,12 +218,12 @@ class CoordComunidadController extends Controller
             $selected = $asignaciones->where('id', (int) $asignacionId)->sole();
             abort_unless(Unidad::whereKey($unidadId)->where('nivel_id', $selected->nivel_id)->exists(), 404);
         }
+
         // 5. Unidades (solo si hay nivel seleccionado)
         $unidades = collect();
         if ($nivelId) {
             $unidades = Unidad::where('nivel_id', $nivelId)->orderBy('numero')->get();
         } elseif ($asignacionId) {
-            // Fallback: si por alguna razón tiene asignación pero no nivel en el request
             $asignacionSeleccionada = $asignaciones->where('id', (int) $asignacionId)->sole();
             if ($asignacionSeleccionada) {
                 $unidades = Unidad::where('nivel_id', $asignacionSeleccionada->nivel_id)
